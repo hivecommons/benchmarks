@@ -99,7 +99,10 @@ def main():
 
         hid = src.get("hive_id", "")
         h = hives.setdefault(hid, {"hive_id": hid, "records": 0, "attributed": 0, "authored": 0, "reviews": 0, "first": month, "last": month,
-                                    "hive_version": src.get("hive_version", ""), "cluster": src.get("cluster", ""), "orgs": set(), "synthetic": bool(r.get("synthetic"))})
+                                    "hive_version": src.get("hive_version", ""), "cluster": src.get("cluster", ""), "orgs": set(), "synthetic": bool(r.get("synthetic")),
+                                    "_latest": r["published_at"]})
+        if r["published_at"] > h["_latest"]:  # load() reads oldest files first; keep the newest version/cluster
+            h["_latest"], h["hive_version"], h["cluster"] = r["published_at"], src.get("hive_version", ""), src.get("cluster", "")
         h["records"] += 1
         h["attributed"] += 1 if task.get("repo_consent") else 0
         h["authored"] += 1 if ag.get("role") == "author" else 0
@@ -114,6 +117,7 @@ def main():
         c["cost_usd"], c["cost_merged_usd"] = round(c["cost_usd"], 4), round(c["cost_merged_usd"], 4)
     for h in hives.values():
         h["orgs"] = sorted(h["orgs"])
+        h.pop("_latest")
     real = [r for r in recs if not r.get("synthetic")]
     index = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

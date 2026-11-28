@@ -205,6 +205,20 @@ class MainTest(unittest.TestCase):
         self.assertEqual((c["cost_n"], c["cost_merged"]), (4, 4))
         self.assertEqual(idx["cost"]["medians"], [])
 
+    def test_hive_version_and_cluster_from_latest_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            # load() reads files in sorted path order, so the older month is seen first
+            write(d, "acme/2026-02/x.json", record("old", published_at="2026-02-10T00:00:00Z",
+                                                   source={"org": "acme", "hive_id": "h1", "hive_version": "0.9.0", "cluster": "old-cluster"}))
+            write(d, "acme/2026-03/x.json", record("new", published_at="2026-03-10T00:00:00Z",
+                                                   source={"org": "acme", "hive_id": "h1", "hive_version": "1.2.0", "cluster": "new-cluster"}))
+            _, idx, _ = run_main(d)
+        self.assertEqual(len(idx["hives"]), 1)
+        h = idx["hives"][0]
+        self.assertEqual((h["hive_version"], h["cluster"]), ("1.2.0", "new-cluster"))
+        self.assertEqual((h["first"], h["last"]), ("2026-02", "2026-03"))
+        self.assertNotIn("_latest", h)
+
     def test_does_not_touch_live_data(self):
         live = os.path.join(HERE, "..", "data", "index.json")
         before = os.stat(live).st_mtime_ns if os.path.exists(live) else None
