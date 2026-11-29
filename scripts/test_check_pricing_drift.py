@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -65,7 +67,8 @@ class MainTest(unittest.TestCase):
         with open(self.pj, "w") as f:
             json.dump({"source": "unused", "models": models}, f)
         argv = ["--go-file", self.go, "--pricing", self.pj] + (["--fail"] if fail else [])
-        return cpd.main(argv)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cpd.main(argv)
 
     def test_exit_codes(self):
         go = cpd.parse_go_prices(GO)
