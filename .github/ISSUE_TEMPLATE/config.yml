@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Hive Commons Discord
-    url: https://github.com/hivecommons/hive#community
+    url: https://hivecommons.dev/discord
     about: Ask questions about hive or the benchmark site
+  - name: Join the community meeting
+    url: https://docs.hivecommons.dev/docs/community/meetings
+    about: Public Hive Commons meeting every other Thursday - schedule, join link, agenda and calendar.

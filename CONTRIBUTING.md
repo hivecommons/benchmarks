@@ -1,5 +1,18 @@
 # Contributing
 
+## Getting started
+
+* Issues labelled [`good first issue`](https://github.com/hivecommons/benchmarks/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  are scoped for a first PR; [`help wanted`](https://github.com/hivecommons/benchmarks/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
+  issues are open to anyone.
+* Have a result to publish? Open a [Submit a result](https://github.com/hivecommons/benchmarks/issues/new?template=submit-result.yml) issue.
+  Want a new metric or task kind? Open a [Propose a metric](https://github.com/hivecommons/benchmarks/issues/new?template=propose-metric.yml) issue.
+* Not sure where to start, or want to check an approach first? Ask in the
+  [Hive Commons Discord](https://hivecommons.dev/discord) or bring it to the biweekly
+  [Hive Commons community meeting](https://docs.hivecommons.dev/docs/community/meetings).
+
+## Checks and conventions
+
 * Sign off commits (DCO): `git commit -s`.
 * Data PRs: add files under `data/<org>/<yyyy-mm>/`, run `scripts/build-index.sh`, confirm it
   passes, and tick the privacy checklist in the PR template. Do **not** commit `data/index.json`;
