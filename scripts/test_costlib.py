@@ -67,6 +67,15 @@ class PricingTest(unittest.TestCase):
                 self.assertFalse(exact)
                 self.assertEqual(row, PRICES["fallback_tiers"][tier])
 
+    def test_mini_matches_only_as_id_segment(self):
+        # "gemini" contains "mini"; unlisted Gemini Pro/Ultra ids must not fall into the cheap tier.
+        for name, tier in (("gemini-3.5-pro", "big"), ("google/gemini-4-ultra", "big"), ("gemini-3.5-flash", "cheap"),
+                           ("gemini-2.0-flash-lite", "cheap"), ("gpt-9-mini", "cheap"), ("o4-mini", "cheap"), ("gemini-9", "mid")):
+            with self.subTest(model=name):
+                row, exact = self.p.price(name)
+                self.assertFalse(exact)
+                self.assertEqual(row, PRICES["fallback_tiers"][tier])
+
     def test_usd(self):
         usd, exact = self.p.usd("claude-test-1", 1_000_000, 1_000_000, 1_000_000, 1_000_000)
         self.assertTrue(exact)

@@ -22,7 +22,7 @@
       "cache_read_per_mtok": 0.5,
       "cache_write_per_mtok": 6.25
     },
-    "$comment": "cheap: id contains mini|flash|haiku|lite|small|nano; big: opus|-pro|fable|ultra|-max; else mid"
+    "$comment": "cheap: id has a mini segment or contains flash|haiku|lite|small|nano; big: opus|-pro|fable|ultra|-max; else mid"
   },
   "models": {
     "claude-fable-5": {

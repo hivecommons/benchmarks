@@ -66,7 +66,9 @@ class Pricing:
         if row:
             return row, True
         tiers = self.table["fallback_tiers"]
-        if any(k in mid for k in ("mini", "flash", "haiku", "lite", "small", "nano")):
+        # "mini" must be a whole id segment: every "gemini-*" id contains it as a
+        # substring, which would price unlisted Gemini Pro/Ultra ids as cheap.
+        if "mini" in mid.split("-") or any(k in mid for k in ("flash", "haiku", "lite", "small", "nano")):
             return tiers["cheap"], False
         if any(k in mid for k in ("opus", "-pro", "fable", "ultra", "-max")):
             return tiers["big"], False
