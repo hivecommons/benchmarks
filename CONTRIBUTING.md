@@ -28,4 +28,6 @@
   then serve the repo root with any static server and open `site/index.html`.
 * Schema PRs: change `schema/result.schema.json`, update `data/README.md` and the sample records,
   and explain the hive-side field it maps to (see `docs/INVENTORY.md`).
+* If the `pages` workflow is red on `main` or the site stops updating, follow
+  [runbooks/pages-deploy-failed.md](runbooks/pages-deploy-failed.md).
 * Be kind; CNCF Code of Conduct applies.
