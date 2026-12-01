@@ -66,7 +66,7 @@ def collapse_republished(recs):
         if not hive:
             out.append(r)
             continue
-        k = (r["id"], hive)
+        k = (r.get("id"), hive)
         i = pos.get(k)
         if i is None:
             pos[k] = len(out)
@@ -76,14 +76,42 @@ def collapse_republished(recs):
     return out
 
 
-def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else "data"
-    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "index.json")
+def unique_records(root):
+    """The one record set both validation (build-index.sh) and the index use.
+
+    Loads every record, collapses re-publishes and rejects duplicate ids.
+    Returns None (after reporting the ids) when duplicates remain.
+    """
     recs = collapse_republished(load(root))
-    ids = collections.Counter(r["id"] for r in recs)
+    ids = collections.Counter(r.get("id") for r in recs)
     dupes = [i for i, n in ids.items() if n > 1]
     if dupes:
         print(f"duplicate ids: {dupes[:5]} (+{max(len(dupes)-5,0)})", file=sys.stderr)
+        return None
+    return recs
+
+
+def write_records(root, out_path):
+    """--records mode: write unique_records() as a JSON array for validation."""
+    recs = unique_records(root)
+    if recs is None:
+        return 1
+    with open(out_path, "w") as f:
+        json.dump(recs, f)
+        f.write("\n")
+    return 0
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--records":
+        if len(sys.argv) != 4:
+            print("usage: build-index.py --records <root> <out.json>", file=sys.stderr)
+            return 2
+        return write_records(sys.argv[2], sys.argv[3])
+    root = sys.argv[1] if len(sys.argv) > 1 else "data"
+    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "index.json")
+    recs = unique_records(root)
+    if recs is None:
         return 1
 
     medians = costlib.fill_fleet_medians(recs)

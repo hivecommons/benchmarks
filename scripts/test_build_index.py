@@ -124,6 +124,39 @@ class MainTest(unittest.TestCase):
         self.assertEqual(sum(c["n"] for c in idx["cells"]), 1)
         self.assertEqual(sum(c["merged"] for c in idx["cells"]), 1)
 
+    def run_records(self, root):
+        out = os.path.join(root, "records.json")
+        old = bi.sys.argv
+        bi.sys.argv = ["build-index.py", "--records", root, out]
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = bi.main()
+        finally:
+            bi.sys.argv = old
+        recs = None
+        if os.path.exists(out):
+            with open(out) as f:
+                recs = json.load(f)
+        return rc, recs, err.getvalue()
+
+    def test_records_mode_writes_the_set_the_index_uses(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "a/2026-11.json", [record("r1", published_at="2026-11-30T10:00:00Z"), record("r2")])
+            write(d, "a/2026-12.json", [record("r1", published_at="2026-12-01T02:00:00Z")])
+            rc, recs, err = self.run_records(d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(sorted((r["id"], r["published_at"]) for r in recs),
+                         [("r1", "2026-12-01T02:00:00Z"), ("r2", "2026-03-15T00:00:00Z")])
+
+    def test_records_mode_rejects_duplicate_ids(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("dup"), record("dup", source={"org": "acme", "hive_id": "h2"})])
+            rc, recs, err = self.run_records(d)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(recs)
+        self.assertIn("duplicate ids", err)
+
     def test_synthetic_excluded_from_real_counts(self):
         with tempfile.TemporaryDirectory() as d:
             write(d, "x.json", [

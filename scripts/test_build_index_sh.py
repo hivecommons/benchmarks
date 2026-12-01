@@ -7,6 +7,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HAVE_JQ = shutil.which("jq") is not None
+try:
+    import jsonschema  # noqa: F401
+    HAVE_JSONSCHEMA = True
+except ImportError:
+    HAVE_JSONSCHEMA = False
 
 
 def record(rid, **over):
@@ -33,7 +38,7 @@ class BuildIndexShTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "schema"))
         shutil.copy(os.path.join(HERE, "..", "schema", "pricing.json"),
                     os.path.join(self.root, "schema", "pricing.json"))
-        for name in ("build-index.sh", "build-index.py", "costlib.py", "modelid.py"):
+        for name in ("build-index.sh", "build-index.py", "costlib.py", "modelid.py", "validate.py"):
             shutil.copy(os.path.join(HERE, name), os.path.join(self.root, "scripts", name))
 
     def tearDown(self):
@@ -43,8 +48,8 @@ class BuildIndexShTest(unittest.TestCase):
         with open(os.path.join(self.root, "data", name), "w") as f:
             json.dump(data, f)
 
-    def run_sh(self):
-        env = dict(os.environ, SKIP_VALIDATE="1")
+    def run_sh(self, validate=False):
+        env = dict(os.environ, SKIP_VALIDATE="0" if validate else "1")
         return subprocess.run(["bash", os.path.join(self.root, "scripts", "build-index.sh")],
                               capture_output=True, text=True, env=env)
 
@@ -63,7 +68,7 @@ class BuildIndexShTest(unittest.TestCase):
         self.put("b.json", [record("dup", source={"org": "acme", "hive_id": "h2"})])
         p = self.run_sh()
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("duplicate record ids", p.stderr)
+        self.assertIn("duplicate ids", p.stderr)
         self.assertIn("dup", p.stderr)
 
     def test_duplicate_ids_without_hive_id_are_rejected(self):
@@ -71,7 +76,7 @@ class BuildIndexShTest(unittest.TestCase):
         self.put("b.json", [record("dup", source={"org": "acme"})])
         p = self.run_sh()
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("duplicate record ids", p.stderr)
+        self.assertIn("duplicate ids", p.stderr)
 
     def test_republish_from_same_hive_keeps_latest(self):
         # opened in November (unmerged), re-published merged in December
@@ -85,6 +90,24 @@ class BuildIndexShTest(unittest.TestCase):
         self.assertEqual(idx["count"], 1)
         self.assertEqual(idx["latest_published_at"], "2026-12-01T02:00:00Z")
         self.assertEqual(sum(c["merged"] for c in idx["cells"]), 1)
+
+    @unittest.skipUnless(HAVE_JSONSCHEMA, "jsonschema not installed")
+    def test_validates_the_republished_copy_the_index_keeps(self):
+        # Two re-publishes of r1 from h1 with the same published_at. The index
+        # keeps the copy build-index.py picks (harness "bad"); validation must
+        # check that same copy, so this stub schema rejecting it must fail
+        # the build. A jq tie-break on unsorted keys would validate the
+        # "aa" copy instead and let the unvalidated record into the index.
+        with open(os.path.join(self.root, "schema", "result.schema.json"), "w") as f:
+            json.dump({"properties": {"agent": {"properties": {"harness": {"not": {"const": "bad"}}}}}}, f)
+        self.put("a.json", [
+            record("r1", source={"org": "zz", "hive_id": "h1"}, agent={"role": "author", "harness": "aa"}),
+            record("r1", source={"org": "aa", "hive_id": "h1"}, agent={"role": "author", "harness": "bad"}),
+        ])
+        p = self.run_sh(validate=True)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("r1: agent/harness", p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "data", "index.json")))
 
     def test_empty_cost_basis_is_folded_to_unknown(self):
         self.put("a.json", record("r1", cost={"basis": ""}))
