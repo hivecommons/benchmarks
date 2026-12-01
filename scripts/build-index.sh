@@ -27,7 +27,15 @@ fi
 RECORDS=$(jq -s '[ .[] | if type=="array" then .[] else . end
   | if (.cost|type)=="object" and ((.cost.basis // "")=="") then .cost.basis="unknown" else . end ]' "${FILES[@]}")
 
-# Reject duplicate ids.
+# A hive re-publishes a record under the same stable id when it changes (e.g.
+# a PR opened in one month and merged in the next lands in both month files).
+# Same id from the same hive: the latest published_at wins (ties broken on the
+# record JSON so the pick is deterministic). Records without a hive_id are left
+# alone so the check below still rejects them.
+RECORDS=$(printf '%s' "$RECORDS" | jq 'group_by([.id, (.source.hive_id? // "")])
+  | map(if (.[0].source.hive_id? // "") == "" then .[] else (sort_by(.published_at // "", tojson) | last) end)')
+
+# Reject duplicate ids (same id from different hives, or without a hive_id).
 DUPES=$(printf '%s' "$RECORDS" | jq -r 'group_by(.id) | map(select(length>1) | .[0].id) | .[]')
 if [ -n "$DUPES" ]; then
   echo "duplicate record ids:" >&2; echo "$DUPES" >&2; exit 1

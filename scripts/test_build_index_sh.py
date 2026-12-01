@@ -60,11 +60,31 @@ class BuildIndexShTest(unittest.TestCase):
 
     def test_duplicate_ids_across_files_are_rejected(self):
         self.put("a.json", record("dup"))
-        self.put("b.json", [record("dup")])
+        self.put("b.json", [record("dup", source={"org": "acme", "hive_id": "h2"})])
         p = self.run_sh()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("duplicate record ids", p.stderr)
         self.assertIn("dup", p.stderr)
+
+    def test_duplicate_ids_without_hive_id_are_rejected(self):
+        self.put("a.json", record("dup", source={"org": "acme"}))
+        self.put("b.json", [record("dup", source={"org": "acme"})])
+        p = self.run_sh()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("duplicate record ids", p.stderr)
+
+    def test_republish_from_same_hive_keeps_latest(self):
+        # opened in November (unmerged), re-published merged in December
+        self.put("2026-11.json", [record("r1", published_at="2026-11-30T10:00:00Z",
+                                         outcome={"pr_opened": True, "pr_merged": False})])
+        self.put("2026-12.json", [record("r1", published_at="2026-12-01T02:00:00Z",
+                                         outcome={"pr_opened": True, "pr_merged": True})])
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        idx = self.index()
+        self.assertEqual(idx["count"], 1)
+        self.assertEqual(idx["latest_published_at"], "2026-12-01T02:00:00Z")
+        self.assertEqual(sum(c["merged"] for c in idx["cells"]), 1)
 
     def test_empty_cost_basis_is_folded_to_unknown(self):
         self.put("a.json", record("r1", cost={"basis": ""}))

@@ -96,11 +96,33 @@ class MainTest(unittest.TestCase):
 
     def test_duplicate_ids_fail_without_writing(self):
         with tempfile.TemporaryDirectory() as d:
-            write(d, "x.json", [record("dup"), record("dup")])
+            write(d, "x.json", [record("dup"), record("dup", source={"org": "acme", "hive_id": "h2"})])
             rc, idx, err = run_main(d)
         self.assertEqual(rc, 1)
         self.assertIsNone(idx)
         self.assertIn("duplicate ids", err)
+
+    def test_duplicate_ids_without_hive_id_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("dup", source={"org": "acme"}), record("dup", source={"org": "acme"})])
+            rc, idx, err = run_main(d)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(idx)
+        self.assertIn("duplicate ids", err)
+
+    def test_republish_from_same_hive_keeps_latest(self):
+        with tempfile.TemporaryDirectory() as d:
+            # opened in November (unmerged), re-published merged in December
+            write(d, "fleet/h/2026-11.json", [record("r1", published_at="2026-11-30T10:00:00Z",
+                                                      outcome={"pr_opened": True, "pr_merged": False, "opened_at": "2026-11-29T00:00:00Z"})])
+            write(d, "fleet/h/2026-12.json", [record("r1", published_at="2026-12-01T02:00:00Z",
+                                                      outcome={"pr_opened": True, "pr_merged": True, "opened_at": "2026-11-29T00:00:00Z",
+                                                               "merged_at": "2026-12-01T01:00:00Z"})])
+            rc, idx, err = run_main(d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(idx["count"], 1)
+        self.assertEqual(sum(c["n"] for c in idx["cells"]), 1)
+        self.assertEqual(sum(c["merged"] for c in idx["cells"]), 1)
 
     def test_synthetic_excluded_from_real_counts(self):
         with tempfile.TemporaryDirectory() as d:

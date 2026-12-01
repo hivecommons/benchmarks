@@ -46,10 +46,40 @@ def load(root):
     return recs
 
 
+def _republish_key(r):
+    return (r.get("published_at") or "", json.dumps(r, sort_keys=True))
+
+
+def collapse_republished(recs):
+    """Keep only the latest re-publish of a record from the same hive.
+
+    Record ids are stable, so a hive re-publishing the same id (e.g. a PR
+    opened in one month and merged in the next lands in both month files)
+    supersedes the earlier copy: the latest published_at wins, ties broken on
+    the record JSON. Records without a hive_id are kept as-is so duplicate ids
+    across hives (or without one) are still rejected by main().
+    """
+    out, pos = [], {}
+    for r in recs:
+        src = r.get("source")
+        hive = src.get("hive_id") if isinstance(src, dict) else None
+        if not hive:
+            out.append(r)
+            continue
+        k = (r["id"], hive)
+        i = pos.get(k)
+        if i is None:
+            pos[k] = len(out)
+            out.append(r)
+        elif _republish_key(r) > _republish_key(out[i]):
+            out[i] = r
+    return out
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "data"
     out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "index.json")
-    recs = load(root)
+    recs = collapse_republished(load(root))
     ids = collections.Counter(r["id"] for r in recs)
     dupes = [i for i, n in ids.items() if n > 1]
     if dupes:
