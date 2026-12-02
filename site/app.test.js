@@ -121,6 +121,6 @@ test("index.html ships a CSP meta that forbids inline script", () => {
   const m = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/);
   assert.ok(m, "missing CSP meta tag");
   assert.match(m[1], /script-src 'self'(;|$)/);
-  assert.doesNotMatch(m[1], /unsafe-inline[^;]*;?\s*(connect|img|object)/);
+  assert.doesNotMatch(m[1], /script-src[^;]*unsafe-inline/);
   assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(html), "inline <script> would be blocked by the CSP");
 });
