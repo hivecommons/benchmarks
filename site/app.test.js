@@ -115,3 +115,12 @@ test("applyFilter: synthetic, field and month filters", () => {
   assert.deepEqual(ids({ kind: "fix", runtime: "none" }), [1, 2]);
   assert.deepEqual(ids({ since: "2026-10", synthetic: true }), [2, 3]);   // inclusive lower bound
 });
+
+test("index.html ships a CSP meta that forbids inline script", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "index.html"), "utf8");
+  const m = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/);
+  assert.ok(m, "missing CSP meta tag");
+  assert.match(m[1], /script-src 'self'(;|$)/);
+  assert.doesNotMatch(m[1], /unsafe-inline[^;]*;?\s*(connect|img|object)/);
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(html), "inline <script> would be blocked by the CSP");
+});
