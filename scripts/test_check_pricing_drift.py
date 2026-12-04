@@ -55,6 +55,20 @@ class CompareTest(unittest.TestCase):
         self.assertIn("claude-test-1 output_per_mtok", msgs)
 
 
+class FetchGuardTest(unittest.TestCase):
+    def test_rejects_non_github_source(self):
+        with self.assertRaisesRegex(ValueError, "refusing to fetch"):
+            cpd.fetch("https://attacker.example/pricing.go")
+
+    def test_rejects_non_https_scheme(self):
+        with self.assertRaisesRegex(ValueError, "refusing to fetch"):
+            cpd.fetch("http://github.com/hivecommons/hive/blob/v5/pricing.go")
+
+    def test_rejects_internal_metadata_host(self):
+        with self.assertRaisesRegex(ValueError, "refusing to fetch"):
+            cpd.fetch("https://169.254.169.254/latest/meta-data/")
+
+
 class MainTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.mkdtemp()
