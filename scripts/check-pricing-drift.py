@@ -15,9 +15,13 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 PRICING_PATH = os.path.join(os.path.dirname(__file__), "..", "schema", "pricing.json")
+# schema/pricing.json's "source" field is repo content, editable by any PR
+# (including from forks); only ever fetch it from GitHub to avoid SSRF.
+ALLOWED_FETCH_HOSTS = {"github.com", "raw.githubusercontent.com"}
 FIELDS = {
     "InputPerMTok": "input_per_mtok",
     "OutputPerMTok": "output_per_mtok",
@@ -67,7 +71,11 @@ def raw_url(url):
 
 
 def fetch(url):
-    with urllib.request.urlopen(raw_url(url), timeout=30) as r:
+    url = raw_url(url)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FETCH_HOSTS:
+        raise ValueError("refusing to fetch non-GitHub source: %s" % url)
+    with urllib.request.urlopen(url, timeout=30) as r:
         return r.read().decode("utf-8")
 
 
