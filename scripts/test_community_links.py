@@ -36,6 +36,11 @@ class CommunityLinksTest(unittest.TestCase):
         self.assertIn("url: " + DISCORD, text)
         self.assertIn("url: " + MEETING, text)
 
+    def test_runbook_links_postmortem_form(self):
+        form = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "postmortem.yml")
+        self.assertTrue(os.path.isfile(form))
+        self.assertIn("ISSUE_TEMPLATE/postmortem.yml", read("runbooks", "pages-deploy-failed.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

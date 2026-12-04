@@ -120,6 +120,7 @@ so the fix stays.
 ## After the incident
 
 If the site was stale for more than a few hours, or wrong numbers were
-published, open an issue that records the timeline, the cause and the
+published, open an issue with the
+[postmortem form](../.github/ISSUE_TEMPLATE/postmortem.yml) that records the timeline, the cause and the
 follow-up (e.g. a publisher fix in hivecommons/hive or a new build-index test)
 and link it from the fixing PR.
