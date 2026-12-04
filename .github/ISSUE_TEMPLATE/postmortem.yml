@@ -1,0 +1,29 @@
+name: Site incident postmortem
+description: Record the timeline, cause and follow-up after the site was stale or showed wrong data
+title: "postmortem: <short summary>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this after a `pages` outage or a deploy that published wrong numbers. See `runbooks/pages-deploy-failed.md`.
+        Do not paste private repository names, logins, prompt text or finding text. Report data leaks privately (see SECURITY.md).
+  - type: textarea
+    id: impact
+    attributes: { label: User impact, description: What visitors saw, and for how long (stale, broken page or wrong numbers) }
+    validations: { required: true }
+  - type: textarea
+    id: timeline
+    attributes: { label: Timeline (UTC), description: First red run or bad deploy, detection, mitigation, verification }
+    validations: { required: true }
+  - type: textarea
+    id: cause
+    attributes: { label: Cause, description: The failing step and the commit that introduced it }
+    validations: { required: true }
+  - type: textarea
+    id: detection
+    attributes: { label: How it was detected, description: Alert, nightly issue, or a person; and whether it should have been caught sooner }
+    validations: { required: true }
+  - type: textarea
+    id: followup
+    attributes: { label: Follow-up, description: Fix PRs, new tests, and publisher issues in hivecommons/hive }
+    validations: { required: true }
