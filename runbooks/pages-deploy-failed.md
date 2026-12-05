@@ -15,6 +15,11 @@ covered under [Rollback](#rollback).
 
 ## Detect
 
+When the nightly scheduled run of `pages` fails, its `alert-on-failure` job opens
+an issue titled `pages: nightly build or deploy failed` that links the run.
+Failed push and manual runs open no issue, so no open alert does not mean the
+site is healthy.
+
 The README promises that the site lags the fleet by at most about two hours.
 Check that promise against the live index:
 
@@ -118,6 +123,10 @@ so the fix stays.
   hive count and record count look plausible next to the previous deploy.
 
 ## After the incident
+
+Close the `pages: nightly build or deploy failed` issue once a deploy succeeds.
+The workflow does not close it, and while it stays open later nightly failures
+open no new issue.
 
 If the site was stale for more than a few hours, or wrong numbers were
 published, open an issue with the
