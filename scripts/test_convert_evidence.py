@@ -187,6 +187,33 @@ class ConvertTest(unittest.TestCase):
         _, recs = self.run_convert([bundle()], since="2026-02-01")
         self.assertEqual(recs, [])
 
+    def test_since_run_keeps_older_records_in_month_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev, out = os.path.join(d, "ev"), os.path.join(d, "out")
+
+            def write(b):
+                p = os.path.join(ev, *b["repo"].split("/"), str(b["number"]))
+                os.makedirs(p, exist_ok=True)
+                with open(os.path.join(p, "a.json"), "w") as f:
+                    json.dump(b, f)
+
+            def run(since):
+                ce.convert(types.SimpleNamespace(
+                    evidence=ev, hive_id="hive-1", hive_version=None, cluster=None, public_repos=None,
+                    out=out, since=since, sandbox_runtime="none", exporter="t", launch_cost=None))
+                with open(os.path.join(out, "2026-01.json")) as f:
+                    return {r["id"]: r for r in json.load(f)}
+
+            write(bundle())
+            write(bundle(number=8, updated_at="2026-01-20T00:00:00Z"))
+            full = run(None)
+            self.assertEqual(len(full), 2)
+            write(bundle(number=8, updated_at="2026-01-20T00:00:00Z", ci={"status": "failure"}))
+            partial = run("2026-01-10")
+            self.assertEqual(set(partial), set(full))
+            statuses = sorted(r["outcome"]["ci_status_at_merge"] for r in partial.values())
+            self.assertEqual(statuses, ["failure", "success"])
+
     def test_ids_deterministic_across_runs(self):
         _, a = self.run_convert([bundle()])
         _, b = self.run_convert([bundle()])

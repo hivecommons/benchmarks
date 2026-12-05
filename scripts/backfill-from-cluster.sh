@@ -9,8 +9,8 @@
 # Also pulls /data/launch-cost.json so records get cost.basis=tokens_x_pricing
 # where hive attributed kick spend to the PR/issue (see scripts/costlib.py).
 # Repo names are kept only for repositories GitHub reports as public; the
-# hive id is hashed (see convert-evidence.py). Re-running is idempotent: files
-# for a hive/month are overwritten, record ids are stable.
+# hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
+# are merged into the hive/month file by stable id (the new copy wins).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
