@@ -21,6 +21,9 @@ Privacy: repo names are emitted only when the repo is listed in --public-repos
 hive is identified by a stable hash (see hive_hash). Logins, finding text and
 paths are never read into the output.
 
+Existing month files in --out are merged by record id (the new copy wins), so
+a partial run (--since) keeps the records it did not regenerate.
+
 Stdlib only.
 """
 import argparse
@@ -272,10 +275,17 @@ def convert(args):
     os.makedirs(args.out, exist_ok=True)
     written = 0
     for month, recs in sorted(by_month.items()):
-        recs.sort(key=lambda r: r["id"])
         path = os.path.join(args.out, f"{month}.json")
+        # Merge with what is already there (new wins): with --since, recs
+        # holds only part of the month.
+        merged = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                merged = {r["id"]: r for r in json.load(f)}
+        merged.update((r["id"], r) for r in recs)
+        out_recs = [merged[i] for i in sorted(merged)]
         with open(path, "w") as f:
-            json.dump(recs, f, indent=None, separators=(",", ":"), sort_keys=True)
+            json.dump(out_recs, f, indent=None, separators=(",", ":"), sort_keys=True)
             f.write("\n")
         written += len(recs)
     print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} costed={stats['author_costed']}+{stats['reviewer_costed']} written={written} months={len(by_month)}", file=sys.stderr)
