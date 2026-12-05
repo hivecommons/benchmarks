@@ -1,6 +1,6 @@
 {
   "$comment": "USD list prices per 1,000,000 tokens. Mirrors hive's pkg/tokens/pricing.go (the table the spoke Cost panel uses); keys are normalized model ids (lowercase, provider prefix stripped, '.'/'_' -> '-'). LIST prices, not billed amounts: subscriptions, self-hosted inference and negotiated rates differ.",
-  "as_of": "2026-11-26",
+  "as_of": "2026-12-04",
   "source": "https://github.com/hivecommons/hive/blob/v5/src/pkg/tokens/pricing.go",
   "units": "usd_per_million_tokens",
   "fallback_tiers": {
@@ -242,10 +242,10 @@
       "cache_write_per_mtok": 0.75
     },
     "gemini-3-8-flash": {
-      "input_per_mtok": 0.825,
-      "output_per_mtok": 4.125,
-      "cache_read_per_mtok": 0.0825,
-      "cache_write_per_mtok": 0.825
+      "input_per_mtok": 0.75,
+      "output_per_mtok": 3.75,
+      "cache_read_per_mtok": 0.075,
+      "cache_write_per_mtok": 0.75
     },
     "gemini-3-flash-preview": {
       "input_per_mtok": 0.5,
@@ -392,10 +392,10 @@
       "cache_write_per_mtok": 2.0
     },
     "kimi-k2-7-code": {
-      "input_per_mtok": 0.6,
-      "output_per_mtok": 3.0,
-      "cache_read_per_mtok": 0.12,
-      "cache_write_per_mtok": 0.6
+      "input_per_mtok": 0.95,
+      "output_per_mtok": 4.0,
+      "cache_read_per_mtok": 0.19,
+      "cache_write_per_mtok": 0.95
     },
     "kimi-k3": {
       "input_per_mtok": 3.0,
