@@ -447,9 +447,9 @@
   }
 
   // ---- main -------------------------------------------------------------
-  // Under Node (site/app.test.js) expose the pure helpers instead of booting the page.
+  // Under Node (site/app.test.js) expose the testable helpers instead of booting the page.
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter };
+    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter, keyCell, renderHives, renderCostBasis };
     return;
   }
   load().then((index) => {

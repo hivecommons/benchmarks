@@ -124,3 +124,38 @@ test("index.html ships a CSP meta that forbids inline script", () => {
   assert.doesNotMatch(m[1], /script-src[^;]*unsafe-inline/);
   assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/.test(html), "inline <script> would be blocked by the CSP");
 });
+
+// Result records are contributed data and fields such as cluster and
+// hive_version are free-form, so every renderer must escape them.
+const HOSTILE = `"><img src=x onerror=alert(1)>'&`;
+const ESCAPED = "&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&#39;&amp;";
+const count = (haystack, needle) => haystack.split(needle).length - 1;
+
+const render = (fn, arg) => {
+  const el = { innerHTML: "" };
+  globalThis.document = { getElementById: () => el };
+  try { fn(arg); } finally { delete globalThis.document; }
+  return el.innerHTML;
+};
+
+test("renderHives: escapes every contributed string", () => {
+  const html = render(app.renderHives, [{ hive_id: HOSTILE, cluster: HOSTILE, hive_version: HOSTILE, orgs: [HOSTILE],
+    records: 1, attributed: 1, authored: 1, reviews: 0, first: "2026-09", last: "2026-09" }]);
+  assert.equal(count(html, ESCAPED), 4);
+  assert.ok(!html.includes("<img"));
+});
+
+test("renderCostBasis: escapes the price table date and model names", () => {
+  const html = render(app.renderCostBasis, { price_table_as_of: HOSTILE,
+    medians: [{ role: "author", model: HOSTILE, usd: 1, n: 1, how: "model" }] });
+  assert.equal(count(html, ESCAPED), 2);
+  assert.ok(!html.includes("<img"));
+});
+
+test("keyCell: escapes the label and the reported-variants tooltip", () => {
+  for (const sub of [false, true]) {
+    const html = app.keyCell({ key: HOSTILE, sub, variants: new Map([[HOSTILE, 1]]) });
+    assert.equal(count(html, ESCAPED), 2);
+    assert.ok(!html.includes("<img"));
+  }
+});
