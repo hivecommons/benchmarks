@@ -55,6 +55,28 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("schema_version", r.stderr)
 
+    def test_malformed_date_time_fails(self):
+        # Without rfc3339-validator installed, jsonschema skips "date-time".
+        for field, value in (("published_at", "yesterday"), ("published_at", "2026-11-05"),
+                             ("published_at", "2026-13-05T00:00:00Z"), ("opened_at", "11/05/2026 10:00")):
+            with self.subTest(field=field, value=value):
+                rec = self.sample()[0]
+                if field == "published_at":
+                    rec[field] = value
+                else:
+                    rec["outcome"][field] = value
+                r = run([rec])
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(field, r.stderr)
+
+    def test_rfc3339_date_time_variants_pass(self):
+        for value in ("2026-11-05T10:00:00Z", "2026-11-05T10:00:00.123456789Z", "2026-11-05T10:00:00+02:00"):
+            with self.subTest(value=value):
+                rec = self.sample()[0]
+                rec["published_at"] = value
+                r = run([rec])
+                self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_org_requires_explicit_repo_consent(self):
         for version in ("1", "2"):
             for consent in (False, None, True):
