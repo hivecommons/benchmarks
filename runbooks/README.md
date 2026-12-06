@@ -8,4 +8,4 @@ Operational procedures for the benchmarks site at <https://hivecommons.dev/bench
 
 The site is static. It has no server or metrics backend. The health signals are
 the live `data/index.json`, the `pages` workflow runs, and the
-`pages: nightly build or deploy failed` issue that a failed scheduled run opens.
+`pages: build or deploy failed` issue that a failed scheduled or `main` push run opens.

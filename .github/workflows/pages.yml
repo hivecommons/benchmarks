@@ -61,22 +61,22 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
   alert-on-failure:
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     needs: [build, deploy]
     runs-on: ubuntu-latest
     permissions:
       issues: write
     steps:
-      - name: Report nightly failure
+      - name: Report failure
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="pages: nightly build or deploy failed"
+          title="pages: build or deploy failed"
           open=$(gh issue list --state open --search "\"$title\" in:title" --json title \
-            --jq '[.[] | select(.title == "pages: nightly build or deploy failed")] | length')
+            --jq '[.[] | select(.title == "pages: build or deploy failed")] | length')
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" \
-              --body "Scheduled run failed: $RUN_URL. Follow runbooks/pages-deploy-failed.md."
+              --body "Run failed ($GITHUB_EVENT_NAME): $RUN_URL. Follow runbooks/pages-deploy-failed.md."
           fi
