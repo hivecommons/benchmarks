@@ -86,6 +86,17 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("id-token: write", body)
         self.assertIn("pages: write", body)
 
+    def test_assemble_site_copies_pricing_schema(self):
+        # The published site links to schema/pricing.json, so the Pages build must ship it.
+        idx = next(i for i, l in enumerate(self.lines) if l.strip() == "- name: Assemble site")
+        base = indent(self.lines[idx])
+        run = []
+        for nxt in self.lines[idx + 1:]:
+            if nxt.strip() and indent(nxt) <= base:
+                break
+            run.append(nxt.split("#", 1)[0].strip())
+        self.assertIn("cp schema/pricing.json _site/schema/", run)
+
     def test_pull_request_concurrency_group_differs(self):
         conc = self.top_level("concurrency:")
         group = [l for l in conc if l.startswith("group:")]
