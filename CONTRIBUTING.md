@@ -22,6 +22,10 @@
   `python3 -m unittest discover -s scripts -p 'test_*.py'` (unit tests for the scripts),
   `node --test site/app.test.js` (unit tests for the leaderboard statistics in `site/app.js`; Node 18+,
   no dependencies) and `scripts/check-no-temp-artifacts.sh` (fails if temp or scratch artifacts are committed).
+* `python3 scripts/check-freshness.py` (after `scripts/build-index.sh`) exits 1 when the newest
+  real fleet record in `data/index.json` is more than 24 hours old (`--max-age-hours` to change),
+  which means the hub has stopped publishing. See
+  [runbooks/pages-deploy-failed.md](runbooks/pages-deploy-failed.md).
 * Repo names appear only for public repos (owners can opt out with `benchmarks.repo_consent: false`).
   Methodology: [METHODOLOGY.md](METHODOLOGY.md).
 * Site PRs: keep `site/` dependency-free (no bundler, no framework). Run `node --test site/app.test.js`,

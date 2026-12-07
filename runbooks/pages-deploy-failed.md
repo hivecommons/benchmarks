@@ -34,6 +34,9 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   but no new records are arriving. The publisher is the hub in
   hivecommons/hive, not this repository. Check for recent `🌱 fleet:` commits
   on `main`, and file the problem in hivecommons/hive if they have stopped.
+  `scripts/check-freshness.py` makes the same check against a locally built
+  index and exits 1 when the newest real record is more than 24 hours old:
+  `scripts/build-index.sh && python3 scripts/check-freshness.py`.
 
 Recent workflow runs:
 
