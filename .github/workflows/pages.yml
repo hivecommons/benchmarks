@@ -15,6 +15,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      stale: ${{ steps.freshness.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +34,11 @@ jobs:
         run: python3 scripts/check-pricing-drift.py
       - name: Build and validate index
         run: scripts/build-index.sh
+      - name: Fleet records freshness
+        id: freshness
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: python3 scripts/check-freshness.py data/index.json
       - name: Guard against temp artifacts
         run: scripts/check-no-temp-artifacts.sh
       - name: Assemble site
@@ -79,4 +86,25 @@ jobs:
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" \
               --body "Run failed ($GITHUB_EVENT_NAME): $RUN_URL. Follow runbooks/pages-deploy-failed.md."
+          fi
+
+  alert-on-stale:
+    if: github.event_name == 'schedule' && needs.build.outputs.stale == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report stale fleet records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: no new fleet records in 24h"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json title \
+            --jq '[.[] | select(.title == "benchmarks: no new fleet records in 24h")] | length')
+          if [ "$open" = "0" ]; then
+            gh issue create --title "$title" \
+              --body "The newest fleet record is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
           fi
