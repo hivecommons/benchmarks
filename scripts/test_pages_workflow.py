@@ -1,4 +1,5 @@
 import os
+import re
 import unittest
 
 WORKFLOW = os.path.join(
@@ -107,3 +108,27 @@ class PagesWorkflowTest(unittest.TestCase):
         cancel = [l for l in conc if l.startswith("cancel-in-progress:")]
         self.assertEqual(len(cancel), 1)
         self.assertIn("pull_request", cancel[0])
+
+    def test_stale_alert_wired_to_freshness_step(self):
+        # The alert hops step id -> build output -> alert-on-stale `if:`. A broken
+        # hop evaluates to empty, so the alert would silently never fire.
+        build = self.job("build")
+        stale = [l for l in build if l.startswith("stale:")]
+        self.assertEqual(len(stale), 1, "build must export a stale output")
+        m = re.search(r"steps\.([\w-]+)\.outcome == 'failure'", stale[0])
+        self.assertIsNotNone(m, stale[0])
+        self.assertIn("id: " + m.group(1), build, "stale reads a step id the build job lacks")
+        idx = build.index("id: " + m.group(1))
+        start = max(i for i in range(idx) if build[i].startswith("- "))
+        end = next((i for i in range(idx, len(build)) if build[i].startswith("- ")), len(build))
+        step = build[start:end]
+        self.assertIn("continue-on-error: true", step, "a stale index must alert, not block the deploy")
+        self.assertTrue(any(l.startswith("run:") and "scripts/check-freshness.py" in l for l in step), step)
+
+        alert = self.job("alert-on-stale")
+        self.assertIn("needs: build", alert)
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("needs.build.outputs.stale == 'true'", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-stale"), ["permissions:", "issues: write"])
