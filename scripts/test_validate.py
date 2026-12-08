@@ -69,13 +69,31 @@ class ValidateTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertIn(field, r.stderr)
 
-    def test_rfc3339_date_time_variants_pass(self):
-        for value in ("2026-11-05T10:00:00Z", "2026-11-05T10:00:00.123456789Z", "2026-11-05T10:00:00+02:00"):
-            with self.subTest(value=value):
+    def test_utc_z_second_precision_date_time_passes(self):
+        for field in ("published_at", "opened_at", "merged_at"):
+            with self.subTest(field=field):
                 rec = self.sample()[0]
-                rec["published_at"] = value
+                if field == "published_at":
+                    rec[field] = "2026-11-05T10:00:00Z"
+                else:
+                    rec["outcome"][field] = "2026-11-05T10:00:00Z"
                 r = run([rec])
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_non_utc_z_date_time_fails(self):
+        # Valid RFC 3339, but build-index.py orders these as strings and
+        # check-freshness.py parses only YYYY-MM-DDTHH:MM:SSZ.
+        for field in ("published_at", "opened_at", "merged_at"):
+            for value in ("2026-11-05T10:00:00+02:00", "2026-11-05T10:00:00.123456789Z", "2026-11-05T10:00:00z"):
+                with self.subTest(field=field, value=value):
+                    rec = self.sample()[0]
+                    if field == "published_at":
+                        rec[field] = value
+                    else:
+                        rec["outcome"][field] = value
+                    r = run([rec])
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn(field, r.stderr)
 
     def test_org_requires_explicit_repo_consent(self):
         for version in ("1", "2"):
