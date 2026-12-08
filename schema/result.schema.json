@@ -47,7 +47,9 @@
     },
     "published_at": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ). build-index.py orders and slices these as strings and check-freshness.py parses only this form.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
     },
     "synthetic": {
       "type": "boolean",
@@ -371,11 +373,15 @@
         },
         "opened_at": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ); build-index.py takes the month from the first 7 characters.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         },
         "merged_at": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ); build-index.py takes the month from the first 7 characters.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         }
       }
     },
