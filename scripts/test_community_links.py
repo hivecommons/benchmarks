@@ -1,4 +1,5 @@
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,6 +41,17 @@ class CommunityLinksTest(unittest.TestCase):
         form = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "postmortem.yml")
         self.assertTrue(os.path.isfile(form))
         self.assertIn("ISSUE_TEMPLATE/postmortem.yml", read("runbooks", "pages-deploy-failed.md"))
+
+    def test_runbook_names_every_alert_issue(self):
+        # Each alert job dedupes on its issue title, so on-call must find the
+        # title in the runbook to know to close it after the incident.
+        titles = re.findall(r'^\s*title="([^"]+)"', read(".github", "workflows", "pages.yml"), re.M)
+        self.assertGreaterEqual(len(titles), 2, titles)
+        runbook = read("runbooks", "pages-deploy-failed.md")
+        after = runbook.split("## After the incident", 1)[1]
+        for title in titles:
+            self.assertIn("`%s`" % title, runbook, title)
+            self.assertIn("`%s`" % title, after, title)
 
 
 if __name__ == "__main__":
