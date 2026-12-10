@@ -15,9 +15,15 @@ covered under [Rollback](#rollback).
 
 ## Detect
 
-When a scheduled or `main` push run of `pages` fails, its `alert-on-failure` job opens
-an issue titled `pages: build or deploy failed` that links the run.
-Manual and pull request runs open no issue.
+Two issues can open on their own. Each links the run that opened it:
+
+- `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
+  failed (`alert-on-failure`). Go to [Triage](#triage).
+- `benchmarks: no new fleet records in 24h`: the nightly scheduled run found
+  the newest real fleet record more than 24 hours old (`alert-on-stale`). The
+  site still deployed. This is the `latest_published_at` old case below.
+
+Manual and pull request runs open no issue, and push runs never check freshness.
 
 The README promises that the site lags the fleet by at most about two hours.
 Check that promise against the live index:
@@ -126,9 +132,11 @@ so the fix stays.
 
 ## After the incident
 
-Close the `pages: build or deploy failed` issue once a deploy succeeds.
-The workflow does not close it, and while it stays open later nightly failures
-open no new issue.
+Close the `pages: build or deploy failed` issue once a deploy succeeds, and
+the `benchmarks: no new fleet records in 24h` issue once the live
+`latest_published_at` is fresh again. The workflow closes neither, and while
+one stays open the same failure opens no new issue, so the next outage goes
+unreported.
 
 If the site was stale for more than a few hours, or wrong numbers were
 published, open an issue with the
