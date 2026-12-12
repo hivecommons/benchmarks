@@ -77,10 +77,11 @@ class MainTest(unittest.TestCase):
             f.write(GO)
         self.pj = os.path.join(d, "pricing.json")
 
-    def run_main(self, models, fail):
+    def run_main(self, models, fail, go_file=None):
         with open(self.pj, "w") as f:
             json.dump({"source": "unused", "models": models}, f)
-        argv = ["--go-file", self.go, "--pricing", self.pj] + (["--fail"] if fail else [])
+        flags = {True: ["--fail"], False: [], "drift": ["--fail-on-drift"]}[fail]
+        argv = ["--go-file", go_file or self.go, "--pricing", self.pj] + flags
         with contextlib.redirect_stdout(io.StringIO()):
             return cpd.main(argv)
 
@@ -89,6 +90,16 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.run_main(go, True), 0)
         self.assertEqual(self.run_main({}, False), 0)
         self.assertEqual(self.run_main({}, True), 1)
+
+    def test_fail_on_drift_ignores_fetch_failure(self):
+        # The nightly alert keys on this exit code: drift must trip it, an
+        # unreadable source must not (it stays a ::warning:: line).
+        go = cpd.parse_go_prices(GO)
+        self.assertEqual(self.run_main(go, "drift"), 0)
+        self.assertEqual(self.run_main({}, "drift"), 1)
+        missing = os.path.join(os.path.dirname(self.go), "absent.go")
+        self.assertEqual(self.run_main(go, "drift", go_file=missing), 0)
+        self.assertEqual(self.run_main(go, True, go_file=missing), 1)
 
 
 if __name__ == "__main__":
