@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       stale: ${{ steps.freshness.outcome == 'failure' }}
+      pricing_drift: ${{ steps.pricing.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,9 +30,10 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Site unit tests
         run: node --test site/app.test.js
-      - name: Pricing drift check (warn-only)
+      - name: Pricing drift check (alerts on nightly runs only)
+        id: pricing
         continue-on-error: true
-        run: python3 scripts/check-pricing-drift.py
+        run: python3 scripts/check-pricing-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
       - name: Build and validate index
         run: scripts/build-index.sh
       - name: Fleet records freshness
@@ -107,4 +109,25 @@ jobs:
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" \
               --body "The newest fleet record is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
+          fi
+
+  alert-on-pricing-drift:
+    if: github.event_name == 'schedule' && needs.build.outputs.pricing_drift == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report pricing drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: schema/pricing.json has drifted from hive pricing.go"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json title \
+            --jq '[.[] | select(.title == "benchmarks: schema/pricing.json has drifted from hive pricing.go")] | length')
+          if [ "$open" = "0" ]; then
+            gh issue create --title "$title" \
+              --body "The nightly pricing drift check found differences ($RUN_URL, step Pricing drift check). Copy the changed rows from the source named in schema/pricing.json, set as_of, and pin them in scripts/test_costlib.py, as in #79 and #98."
           fi

@@ -132,3 +132,30 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("github.event_name == 'schedule'", cond[0])
         self.assertIn("needs.build.outputs.stale == 'true'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-stale"), ["permissions:", "issues: write"])
+
+    def test_pricing_drift_alert_wired_to_pricing_step(self):
+        # Same hops as the stale alert: step id -> build output -> job `if:`.
+        build = self.job("build")
+        out = [l for l in build if l.startswith("pricing_drift:")]
+        self.assertEqual(len(out), 1, "build must export a pricing_drift output")
+        m = re.search(r"steps\.([\w-]+)\.outcome == 'failure'", out[0])
+        self.assertIsNotNone(m, out[0])
+        self.assertIn("id: " + m.group(1), build, "pricing_drift reads a step id the build job lacks")
+        idx = build.index("id: " + m.group(1))
+        start = max(i for i in range(idx) if build[i].startswith("- "))
+        end = next((i for i in range(idx, len(build)) if build[i].startswith("- ")), len(build))
+        step = build[start:end]
+        self.assertIn("continue-on-error: true", step, "drift must alert, not block the deploy")
+        run = [l for l in step if l.startswith("run:")]
+        self.assertEqual(len(run), 1)
+        self.assertIn("scripts/check-pricing-drift.py", run[0])
+        self.assertIn("--fail-on-drift", run[0])
+        self.assertIn("github.event_name == 'schedule'", run[0])
+
+        alert = self.job("alert-on-pricing-drift")
+        self.assertIn("needs: build", alert)
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("needs.build.outputs.pricing_drift == 'true'", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-pricing-drift"), ["permissions:", "issues: write"])
