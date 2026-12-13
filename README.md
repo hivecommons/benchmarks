@@ -96,7 +96,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contact
 
-* Issues here, or `#hive` on the Hive Commons Discord.
+* Issues here, or `#hive` on the [Hive Commons Discord](https://hivecommons.dev/discord).
+* The biweekly [Hive Commons community meeting](https://docs.hivecommons.dev/docs/community/meetings)
+  is open to anyone with a result, a metric or a question to bring.
 * Maintainers: @clubanderson (Hive Commons). Project Bluefin participants welcome as co-maintainers.
 
 ## License

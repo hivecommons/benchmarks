@@ -32,6 +32,12 @@ class CommunityLinksTest(unittest.TestCase):
         self.assertIn(DISCORD, text)
         self.assertIn(MEETING, text)
 
+    def test_readme_contact_links_discord_and_meeting(self):
+        # README is the repo's front door; its Contact section must be clickable.
+        contact = read("README.md").split("## Contact", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("](" + DISCORD + ")", contact)
+        self.assertIn("](" + MEETING + ")", contact)
+
     def test_issue_chooser_links_discord_and_meeting(self):
         text = read(".github", "ISSUE_TEMPLATE", "config.yml")
         self.assertIn("url: " + DISCORD, text)
