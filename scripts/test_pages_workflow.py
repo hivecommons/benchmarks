@@ -184,3 +184,38 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("github.event_name == 'schedule'", cond[0])
         self.assertIn("needs.build.outputs.pricing_drift == 'true'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-pricing-drift"), ["permissions:", "issues: write"])
+
+    def _recover(self, name):
+        job = self.job(name)
+        self.assertIn("needs: [build, deploy]", job)
+        cond = [l for l in job if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertEqual(self.job_permissions(name), ["permissions:", "issues: write"])
+        return cond[0]
+
+    def test_recover_on_success_wired_to_build_and_deploy(self):
+        cond = self._recover("recover-on-success")
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.deploy.result == 'success'", cond)
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("github.ref == 'refs/heads/main'", cond)
+
+    def test_recover_stale_wired_to_stale_output(self):
+        # Must read the same build output alert-on-stale reads, or recovery is silently dead.
+        self.assertTrue(any(l.startswith("stale:") for l in self.job("build")))
+        cond = self._recover("recover-stale")
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.build.outputs.stale != 'true'", cond)
+
+    def test_recover_pricing_drift_wired_to_drift_output(self):
+        self.assertTrue(any(l.startswith("pricing_drift:") for l in self.job("build")))
+        cond = self._recover("recover-pricing-drift")
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.build.outputs.pricing_drift != 'true'", cond)
+
+    def test_issue_titles_matched_via_jq_arg(self):
+        # The title lives in one shell variable; jq must not hardcode a second copy.
+        text = "\n".join(self.lines)
+        self.assertNotRegex(text, r"select\(\.title == \"")

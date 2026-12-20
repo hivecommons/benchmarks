@@ -90,7 +90,7 @@ jobs:
         run: |
           title="pages: build or deploy failed"
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '[.[] | select(.title == "pages: build or deploy failed") | .number] | first // empty')
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
           if [ -z "$existing" ]; then
             gh issue create --title "$title" \
               --body "Run failed ($GITHUB_EVENT_NAME): $RUN_URL. Follow runbooks/pages-deploy-failed.md."
@@ -113,7 +113,7 @@ jobs:
         run: |
           title="benchmarks: no new fleet records in 24h"
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '[.[] | select(.title == "benchmarks: no new fleet records in 24h") | .number] | first // empty')
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
           if [ -z "$existing" ]; then
             gh issue create --title "$title" \
               --body "The newest fleet record is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
@@ -157,7 +157,7 @@ jobs:
         run: |
           title="benchmarks: schema/pricing.json has drifted from hive pricing.go"
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '[.[] | select(.title == "benchmarks: schema/pricing.json has drifted from hive pricing.go") | .number] | first // empty')
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
           if [ -z "$existing" ]; then
             gh issue create --title "$title" \
               --body "The nightly pricing drift check found differences ($RUN_URL, step Pricing drift check). Copy the changed rows from the source named in schema/pricing.json, set as_of, and pin them in scripts/test_costlib.py, as in #79 and #98."
@@ -180,7 +180,7 @@ jobs:
         run: |
           title="pages: build or deploy failed"
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '.[] | select(.title == "pages: build or deploy failed") | .number'); do
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: build and deploy succeeded ($RUN_URL). Closing automatically."
           done
 
@@ -199,7 +199,7 @@ jobs:
         run: |
           title="benchmarks: no new fleet records in 24h"
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '.[] | select(.title == "benchmarks: no new fleet records in 24h") | .number'); do
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: the newest fleet record is fresh again ($RUN_URL). Closing automatically."
           done
 
@@ -218,6 +218,6 @@ jobs:
         run: |
           title="benchmarks: schema/pricing.json has drifted from hive pricing.go"
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq '.[] | select(.title == "benchmarks: schema/pricing.json has drifted from hive pricing.go") | .number'); do
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: pricing drift check passes ($RUN_URL). Closing automatically."
           done
