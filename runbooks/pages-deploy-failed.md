@@ -176,15 +176,27 @@ so the fix stays.
 
 ## After the incident
 
-Close the `pages: build or deploy failed` issue once a deploy succeeds, and
-the `benchmarks: no new fleet records in 24h` and `benchmarks: live site failed verification` issues once the live
-`latest_published_at` is fresh again, the
+The `pages` workflow closes three of the alert issues itself, with a comment
+linking the recovering run:
+
+- `pages: build or deploy failed` closes when a scheduled or `main` push run
+  builds and deploys successfully.
+- `benchmarks: no new fleet records in 24h` closes when a nightly scheduled run
+  finds the newest fleet record fresh again.
+- `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
+  a nightly scheduled run finds no drift.
+
+While one of these issues is open, a repeat failure comments its run URL on the
+existing issue instead of opening a duplicate, so check the comments for a
+second, different outage.
+
+Close issues by hand when the workflow cannot: the `benchmarks: live site failed verification` issue
+once the live `latest_published_at` is fresh again, the
 `benchmarks: a hive has not published in 14d` issue once each listed hive is
-publishing again or its owner confirmed it was wound down, and the
-`benchmarks: schema/pricing.json has drifted from hive pricing.go` issue once
-the PR that syncs `schema/pricing.json` merges. The workflow closes none of
-them, and while one stays open the same failure opens no new issue, so the
-next outage goes unreported.
+publishing again or its owner confirmed it was wound down, and any issue whose
+recovery run has not happened yet (the stale and pricing issues close on the
+next nightly run, so close them manually if you need to clear them sooner). A
+stale open issue otherwise suppresses new alerts of its class.
 
 If the site was stale for more than a few hours, or wrong numbers were
 published, open an issue with the
