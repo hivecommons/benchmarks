@@ -15,13 +15,18 @@ covered under [Rollback](#rollback).
 
 ## Detect
 
-Three issues can open on their own. Each links the run that opened it:
+Four issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
-- `benchmarks: no new fleet records in 24h`: the nightly scheduled run found
-  the newest real fleet record more than 24 hours old (`alert-on-stale`). The
+- `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or the hourly
+  `live-verify` run found the newest real fleet record more than 24 hours old. The
   site still deployed. This is the `latest_published_at` old case below.
+- `benchmarks: live site failed verification`: the hourly `live-verify` workflow
+  could not fetch the served `https://hivecommons.dev/benchmarks/data/index.json`,
+  found its `generated_at` older than 26h, or found a `source_commit` that is not
+  on `main`. The pipeline may be green. Check the custom domain, DNS and
+  certificate, the `github-pages` environment, and then go to [Triage](#triage).
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go`: the
   nightly scheduled run found `schema/pricing.json` out of step with hive's
   pricing (`alert-on-pricing-drift`). The site still deployed, but costs use
@@ -137,7 +142,7 @@ so the fix stays.
 ## After the incident
 
 Close the `pages: build or deploy failed` issue once a deploy succeeds, and
-the `benchmarks: no new fleet records in 24h` issue once the live
+the `benchmarks: no new fleet records in 24h` and `benchmarks: live site failed verification` issues once the live
 `latest_published_at` is fresh again, and the
 `benchmarks: schema/pricing.json has drifted from hive pricing.go` issue once
 the PR that syncs `schema/pricing.json` merges. The workflow closes none of

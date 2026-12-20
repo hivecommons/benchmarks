@@ -1,0 +1,71 @@
+name: live-verify
+# Hourly check of the SERVED site, not the pipeline. Catches a green deploy that serves
+# nothing or stale data, and bounds stale-records detection at 24h threshold + ~1h.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 * * * *'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch live index
+        id: fetch
+        continue-on-error: true
+        run: |
+          curl -sSL --fail --retry 3 --max-time 60 \
+            -o live-index.json https://hivecommons.dev/benchmarks/data/index.json
+          jq -e . live-index.json > /dev/null
+      - name: Live index is recent and from main
+        id: recent
+        if: steps.fetch.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Deploys run on every push and nightly, so a healthy site is never older than ~26h.
+          gen=$(jq -r '.generated_at' live-index.json)
+          age=$(( $(date -u +%s) - $(date -u -d "$gen" +%s) ))
+          if [ "$age" -gt $((26 * 3600)) ]; then
+            echo "generated_at $gen is older than 26h"; exit 1
+          fi
+          sha=$(jq -r '.source_commit // empty' live-index.json)
+          if [ -n "$sha" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq '.status' \
+              | grep -qE '^(identical|ahead)$' || { echo "source_commit $sha is not an ancestor of main"; exit 1; }
+          fi
+      - name: Fleet records freshness (live index)
+        id: stale
+        if: steps.fetch.outcome == 'success'
+        continue-on-error: true
+        run: python3 scripts/check-freshness.py live-index.json
+      - name: Report problems
+        if: steps.fetch.outcome == 'failure' || steps.recent.outcome == 'failure' || steps.stale.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FETCH: ${{ steps.fetch.outcome }}
+          RECENT: ${{ steps.recent.outcome }}
+          STALE: ${{ steps.stale.outcome }}
+        run: |
+          open_issue() { # $1 title, $2 body
+            open=$(gh issue list --state open --search "\"$1\" in:title" --json title \
+              | jq --arg t "$1" '[.[] | select(.title == $t)] | length')
+            if [ "$open" = "0" ]; then gh issue create --title "$1" --body "$2"; fi
+          }
+          if [ "$FETCH" = "failure" ] || [ "$RECENT" = "failure" ]; then
+            open_issue "benchmarks: live site failed verification" \
+              "The served https://hivecommons.dev/benchmarks/data/index.json was unreachable, older than 26h, or not from main ($RUN_URL). Follow runbooks/pages-deploy-failed.md (Detect: live site verification)."
+          fi
+          if [ "$STALE" = "failure" ]; then
+            open_issue "benchmarks: no new fleet records in 24h" \
+              "The newest fleet record in the live index is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
+          fi
