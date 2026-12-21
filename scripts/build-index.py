@@ -158,7 +158,7 @@ def main():
         hid = src.get("hive_id", "")
         h = hives.setdefault(hid, {"hive_id": hid, "records": 0, "attributed": 0, "authored": 0, "reviews": 0, "first": month, "last": month,
                                     "hive_version": src.get("hive_version", ""), "cluster": src.get("cluster", ""), "orgs": set(), "synthetic": bool(r.get("synthetic")),
-                                    "_latest": r["published_at"]})
+                                    "_latest": r["published_at"], "_repos": {}})
         if r["published_at"] > h["_latest"]:  # load() reads oldest files first; keep the newest version/cluster
             h["_latest"], h["hive_version"], h["cluster"] = r["published_at"], src.get("hive_version", ""), src.get("cluster", "")
         h["records"] += 1
@@ -168,6 +168,10 @@ def main():
         h["first"], h["last"] = min(h["first"], month), max(h["last"], month)
         if src.get("org"):
             h["orgs"].add(src["org"])
+        # consented repos only: the schema publishes task.repo for public repos the
+        # owner did not opt out of naming (GOVERNANCE.md rule 2)
+        if task.get("repo_consent") and task.get("repo"):
+            h["_repos"][task["repo"]] = max(h["_repos"].get(task["repo"], ""), r["published_at"])
 
     dims = ["org", "hive_id", "month", "role", "kind", "harness", "runtime", "acmm", "provider", "model", "vendor", "canonical", "effort", "synthetic"]
     cell_rows = [dict(zip(dims, k), **v) for k, v in sorted(cells.items(), key=lambda kv: [str(x) for x in kv[0]])]
@@ -176,6 +180,13 @@ def main():
     for h in hives.values():
         h["orgs"] = sorted(h["orgs"])
         h["latest_published_at"] = h.pop("_latest")  # per-hive freshness (scripts/check-freshness.py --per-hive)
+        # repos the hive worked on in its final 30 days, most recent first: the per-hive
+        # freshness alert prints them so an org member can recognize a silent hive by repo
+        # (scripts/check-freshness.py --per-hive; a hash alone is recognizable only to its owner)
+        repos = h.pop("_repos")
+        latest = dt.datetime.strptime(h["latest_published_at"], "%Y-%m-%dT%H:%M:%SZ")  # schema pins this form
+        cutoff = (latest - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        h["repos"] = [repo for repo, last in sorted(repos.items(), key=lambda kv: kv[1], reverse=True) if last >= cutoff]
     real = [r for r in recs if not r.get("synthetic")]
     index = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

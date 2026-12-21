@@ -89,6 +89,37 @@ class CheckHivesTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("0 of 0 hives", msg)
 
+    def test_silent_line_names_recent_repos(self):
+        # index.hives[].repos (build-index.py) gives the owner ask a handle
+        # besides the anonymous hash: the repos the hive last worked on
+        index = {"hives": [hive("b", "2026-11-07T12:00:00Z", repos=["weavster-dev/weavster"])]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertFalse(ok)
+        self.assertIn("  b latest_published_at=2026-11-07T12:00:00Z age_d=30.0 repos=weavster-dev/weavster", msg)
+
+    def test_repo_names_capped_at_three(self):
+        repos = [f"acme/r{i}" for i in range(1, 6)]
+        index = {"hives": [hive("b", "2026-11-07T12:00:00Z", repos=repos)]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertFalse(ok)
+        self.assertIn("repos=acme/r1, acme/r2, acme/r3 (+2 more)", msg)
+        self.assertNotIn("acme/r4", msg)
+
+    def test_dormant_line_names_repos_too(self):
+        index = {"hives": [hive("old", "2026-07-01T00:00:00Z", repos=["acme/old"])]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertTrue(ok)
+        self.assertIn("repos=acme/old", msg)
+
+    def test_hive_without_repos_prints_none(self):
+        # a hive that publishes no repo names (repo_consent: false) shows none:
+        # only its owner can recognize the hive id
+        index = {"hives": [hive("b", "2026-11-07T12:00:00Z")]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertFalse(ok)
+        self.assertIn("age_d=30.0", msg)
+        self.assertNotIn("repos=", msg)
+
     def test_missing_or_bad_timestamp_is_silent(self):
         for latest in (None, "yesterday"):
             ok, msg = cf.check_hives({"hives": [hive("a", latest)]}, 14, 90, NOW)

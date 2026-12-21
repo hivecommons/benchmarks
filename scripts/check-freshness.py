@@ -23,7 +23,10 @@ Usage: check-freshness.py [--max-age-hours N] [index.json]
        check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [index.json]
 
 Stdlib only. Prints the status line first; --per-hive adds one line per
-silent or dormant hive with its latest_published_at and age.
+silent or dormant hive with its latest_published_at, age and — where the
+hive publishes consented repo names (index.hives[].repos, build-index.py) —
+the repos it last worked on, so an org member can recognize the hive and
+cross-check those repos' activity.
 """
 import argparse
 import datetime as dt
@@ -62,6 +65,11 @@ def check_hives(index, max_silent_d, dormant_d, now):
             silent.append(f"  {hid} latest_published_at={latest!r} is not a UTC timestamp")
             continue
         line = f"  {hid} latest_published_at={latest} age_d={age_d:.1f}"
+        repos = h.get("repos") or []
+        if repos:  # consented repos from the hive's final 30 days (build-index.py); absent when the hive names no repos
+            shown = ", ".join(repos[:3])
+            more = f" (+{len(repos) - 3} more)" if len(repos) > 3 else ""
+            line += f" repos={shown}{more}"
         if age_d <= max_silent_d:
             fresh += 1
         elif age_d <= dormant_d:

@@ -273,6 +273,41 @@ class MainTest(unittest.TestCase):
         self.assertEqual((c["cost_n"], c["cost_merged"]), (4, 4))
         self.assertEqual(idx["cost"]["medians"], [])
 
+    def test_hives_recent_repos(self):
+        # index.hives[].repos feeds the per-hive freshness alert
+        # (check-freshness.py --per-hive): the consented repos the hive worked
+        # on in its final 30 days, most recent first
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "acme/2026-03/x.json", [
+                record("r1", published_at="2026-03-20T00:00:00Z",
+                       task={"kind": "fix", "repo_consent": True, "repo": "acme/recent-a"}),
+                record("r2", published_at="2026-03-10T00:00:00Z",
+                       task={"kind": "fix", "repo_consent": True, "repo": "acme/recent-b"}),
+                record("r3", published_at="2026-01-05T00:00:00Z",  # 74d before the newest record: outside the window
+                       task={"kind": "fix", "repo_consent": True, "repo": "acme/stale"}),
+                record("r4", published_at="2026-03-18T00:00:00Z",  # anonymized record: no repo, nothing to name
+                       task={"kind": "fix", "repo_consent": False}),
+            ])
+            _, idx, _ = run_main(d)
+        h = idx["hives"][0]
+        self.assertEqual(h["repos"], ["acme/recent-a", "acme/recent-b"])
+
+    def test_hives_repo_window_uses_each_touch_not_the_first(self):
+        # a repo touched both long ago and recently counts once, by its recent date
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "acme/2026-01/x.json", record("old", published_at="2026-01-02T00:00:00Z",
+                                                   task={"kind": "fix", "repo_consent": True, "repo": "acme/back"}))
+            write(d, "acme/2026-03/x.json", record("new", published_at="2026-03-20T00:00:00Z",
+                                                   task={"kind": "fix", "repo_consent": True, "repo": "acme/back"}))
+            _, idx, _ = run_main(d)
+        self.assertEqual(idx["hives"][0]["repos"], ["acme/back"])
+
+    def test_hives_no_consented_repos_is_empty_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "acme/2026-03/x.json", record("r1", task={"kind": "fix", "repo_consent": False}))
+            _, idx, _ = run_main(d)
+        self.assertEqual(idx["hives"][0]["repos"], [])
+
     def test_hive_version_and_cluster_from_latest_record(self):
         with tempfile.TemporaryDirectory() as d:
             # load() reads files in sorted path order, so the older month is seen first

@@ -65,13 +65,20 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
   as dormant and do not fail, so a wound-down hive alerts once, not forever).
   The data cannot say why a hive went quiet, but it narrows the cause before
-  you ask. Compare the silent hive's last `source.hive_version` with the
+  you ask. The `--per-hive` output names each silent hive's recently worked
+  repos (from its consented records), which gives an org member a handle
+  besides the anonymous hash and a second signal: repos that went quiet at
+  the same time as the records — or an org or repo that no longer exists —
+  mean the work stopped, a wind-down, while agents still merging in those
+  repos with no records arriving points at a broken export. A hive whose
+  records all carry `repo_consent: false` has no `source.org` and no repo
+  names to address, so only its owner can recognize the hive id. Compare
+  the silent hive's last `source.hive_version` with the
   versions the still-publishing fleet runs (read both from the newest record
   of each hive under `data/fleet/`): a hive frozen many releases behind while
   the fleet moved on stopped upgrading entirely — a wind-down or a dead hub —
   whereas a hive on a current version that went quiet points at a fresh
-  export break. A hive whose records all carry `repo_consent: false` has no
-  `source.org` to address, so only its owner can recognize the hive id. One
+  export break. One
   silent-failure mode is already known: before hivecommons/hive#18887
   (2026-11-18), the spoke publisher wedged permanently on a hub 413 (batch
   capped by record count, the identical batch retried forever) and surfaced
