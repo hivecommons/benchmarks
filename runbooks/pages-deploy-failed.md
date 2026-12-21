@@ -64,10 +64,24 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   `scripts/build-index.sh && python3 scripts/check-freshness.py --per-hive`
   (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
   as dormant and do not fail, so a wound-down hive alerts once, not forever).
-  The data cannot say why a hive went quiet. Ask its owner whether it was
-  wound down or opted out (`benchmarks.publish: false`). If it should still be
-  publishing, its hub spoke or exporter is broken: file that in
-  hivecommons/hive with the hive id and its last `published_at`.
+  The data cannot say why a hive went quiet, but it narrows the cause before
+  you ask. Compare the silent hive's last `source.hive_version` with the
+  versions the still-publishing fleet runs (read both from the newest record
+  of each hive under `data/fleet/`): a hive frozen many releases behind while
+  the fleet moved on stopped upgrading entirely — a wind-down or a dead hub —
+  whereas a hive on a current version that went quiet points at a fresh
+  export break. A hive whose records all carry `repo_consent: false` has no
+  `source.org` to address, so only its owner can recognize the hive id. One
+  silent-failure mode is already known: before hivecommons/hive#18887
+  (2026-11-18), the spoke publisher wedged permanently on a hub 413 (batch
+  capped by record count, the identical batch retried forever) and surfaced
+  no error anywhere but the spoke's own `/api/status` (`benchmarks.last_error`);
+  the fix reaches a spoke only with its next image update, so a wedged hive
+  recovers by upgrading its hub. Ask the owner whether the hive was wound
+  down or opted out (`benchmarks.publish: false`), and point a hive that
+  should still be publishing at that check. If it should still be publishing
+  and upgrading does not clear it, its hub spoke or exporter is broken: file
+  that in hivecommons/hive with the hive id and its last `published_at`.
 
 Recent workflow runs:
 
