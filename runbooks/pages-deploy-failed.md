@@ -15,7 +15,7 @@ covered under [Rollback](#rollback).
 
 ## Detect
 
-Five issues can open on their own. Each links the run that opened it:
+Six issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
@@ -32,6 +32,11 @@ Five issues can open on their own. Each links the run that opened it:
   found its `generated_at` older than 26h, or found a `source_commit` that is not
   on `main`. The pipeline may be green. Check the custom domain, DNS and
   certificate, the `github-pages` environment, and then go to [Triage](#triage).
+- `live-verify: verification run failed`: the hourly `live-verify` run failed
+  outright — a step failed outside the site checks (e.g. checkout), or the
+  `report` step itself errored (`alert-on-failure`). The site may be fine while
+  the monitor is dark: read the linked run log, then check the site by hand as
+  above until the run is green again.
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go`: the
   nightly scheduled run found `schema/pricing.json` out of step with hive's
   pricing (`alert-on-pricing-drift`). The site still deployed, but costs use
