@@ -64,8 +64,15 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   `scripts/build-index.sh && python3 scripts/check-freshness.py --per-hive`
   (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
   as dormant and do not fail, so a wound-down hive alerts once, not forever).
-  The data cannot say why a hive went quiet, but it narrows the cause before
-  you ask. The `--per-hive` output names each silent hive's recently worked
+  Rule out a local cause first: if the silent hive's records arrive through
+  the manual backfill (`scripts/backfill-from-cluster.sh`, the stopgap until
+  the hub publisher ships) rather than its own spoke publisher, a failed
+  scrape on the operator's machine looks identical to a silent hive. That
+  script records a per-namespace outcome, prints a summary, and exits nonzero
+  when a namespace matched but produced no evidence — re-run it and read its
+  summary before investigating the hive itself. The data cannot say why a hive
+  went quiet, but it narrows the cause before you ask. The `--per-hive` output
+  names each silent hive's recently worked
   repos (from its consented records), which gives an org member a handle
   besides the anonymous hash and a second signal: repos that went quiet at
   the same time as the records — or an org or repo that no longer exists —

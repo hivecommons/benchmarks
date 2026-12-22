@@ -11,6 +11,13 @@
 # Repo names are kept only for repositories GitHub reports as public; the
 # hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
 # are merged into the hive/month file by stable id (the new copy wins).
+#
+# Every namespace matching the hive-hosted-* selector must produce evidence:
+# the run records a per-namespace outcome (ok / no-pod / exec-failed /
+# no-evidence in <work>/<ns>/status), prints a summary, and exits nonzero when
+# any namespace came up empty, so a broken scrape never looks like hives that
+# stopped publishing (the only other signal is the nightly per-hive freshness
+# check, 14 days by default — see runbooks/pages-deploy-failed.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,24 +35,48 @@ done
 mkdir -p "$WORK"
 
 pull() { # ctx ns
-  local ctx=$1 ns=$2 dir="$WORK/$2" pod
+  local ctx=$1 ns=$2 dir="$WORK/$2" pod status
+  mkdir -p "$dir"
   pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep '^hive-' | head -1 || true)
-  [ -z "$pod" ] && return 0
+  if [ -z "$pod" ]; then
+    echo "no-pod" > "$dir/status"
+    echo "WARN $ctx/$ns: no Running hive- pod found; not scraped (pod restarting or crashed?)" >&2
+    return 0
+  fi
   mkdir -p "$dir/tree"
-  kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir/tree" 2>/dev/null || true
+  status=ok
+  if ! kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir/tree" 2>/dev/null; then
+    status=exec-failed
+    echo "WARN $ctx/$ns: kubectl exec or tar failed on pod $pod; not scraped (retry just this hive with --contexts \"$ctx\")" >&2
+  elif [ ! -d "$dir/tree/evidence" ] || [ -z "$(find "$dir/tree/evidence" -name '*.json' -print -quit 2>/dev/null)" ]; then
+    status=no-evidence
+    echo "WARN $ctx/$ns: scrape succeeded but no evidence bundles under /data/evidence on pod $pod; not scraped" >&2
+  fi
   # launch attribution store: per-kick token spend keyed by issue/PR ref (cost tier tokens_x_pricing)
   kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - launch-cost.json 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir" 2>/dev/null || true
   kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>/dev/null || true
   kubectl --context "$ctx" -n "$ns" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
   echo "$ctx" > "$dir/ctx.txt"
+  echo "$status" > "$dir/status"
 }
 
+: > "$WORK/namespaces.txt"
 for ctx in $CONTEXTS; do
-  for ns in $(kubectl --context "$ctx" --request-timeout=30s get ns -o name | sed 's#namespace/##' | grep '^hive-hosted-'); do
+  nss=$(kubectl --context "$ctx" --request-timeout=30s get ns -o name | sed 's#namespace/##' | grep '^hive-hosted-' || true)
+  if [ -z "$nss" ]; then
+    echo "WARN $ctx: no hive-hosted-* namespaces found (context unreachable, or no hives hosted there?)" >&2
+  fi
+  for ns in $nss; do
+    printf '%s %s\n' "$ctx" "$ns" >> "$WORK/namespaces.txt"
     pull "$ctx" "$ns" &
   done
   wait
 done
+
+if [ ! -s "$WORK/namespaces.txt" ]; then
+  echo "ERROR: no hive-hosted-* namespaces matched on any context ($CONTEXTS); nothing was scraped" >&2
+  exit 1
+fi
 
 # Repo visibility: one GraphQL call per 60 repos.
 find "$WORK" -path '*/tree/evidence/*' -mindepth 5 -maxdepth 5 -type d | awk -F/ '{print $(NF-1)"/"$NF}' | sort -u > "$WORK/repos.txt"
@@ -54,10 +85,17 @@ if [ -s "$WORK/repos.txt" ] && command -v gh >/dev/null; then
   split -l 60 "$WORK/repos.txt" "$WORK/repos.chunk."
   for chunk in "$WORK"/repos.chunk.*; do
     q="{ $(i=0; while read -r r; do i=$((i+1)); printf 'r%d: repository(owner:"%s", name:"%s") { nameWithOwner isPrivate } ' $i "${r%%/*}" "${r##*/}"; done < "$chunk") }"
-    gh api graphql -f query="$q" 2>/dev/null | python3 -c 'import json,sys
-d=json.load(sys.stdin).get("data") or {}
-for v in d.values():
-    if v and v.get("isPrivate") is False: print(v["nameWithOwner"])' >> "$WORK/public-repos.txt" || true
+    if ! gh api graphql -f query="$q" 2>/dev/null | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+if d.get("errors"):
+    sys.exit(1)
+for v in (d.get("data") or {}).values():
+    if v and v.get("isPrivate") is False: print(v["nameWithOwner"])' >> "$WORK/public-repos.txt"; then
+      echo "WARN: repo visibility lookup failed for $(wc -l < "$chunk") repo(s) in $chunk; treating them as private" >&2
+    fi
   done
 fi
 echo "public repos: $(wc -l < "$WORK/public-repos.txt") of $(wc -l < "$WORK/repos.txt")" >&2
@@ -65,6 +103,10 @@ echo "public repos: $(wc -l < "$WORK/public-repos.txt") of $(wc -l < "$WORK/repo
 for dir in "$WORK"/hive-hosted-*/; do
   [ -d "$dir/tree/evidence" ] || continue
   [ "$(find "$dir/tree/evidence" -name '*.json' | head -1)" ] || continue
+  # only convert namespaces this run scraped cleanly: a stale tree left in the
+  # work dir by an earlier run must not republish records for a hive whose
+  # scrape just failed (and whose status below says so).
+  [ "$(cat "$dir/status" 2>/dev/null || echo ok)" = ok ] || continue
   ns=$(basename "$dir")
   hid=$(awk '/^hive_id:/{print $2}' "$dir/meta.txt" 2>/dev/null | head -1); [ -z "$hid" ] && hid=${ns#hive-hosted-}
   ver=$(awk '/^hive /{print $2}' "$dir/meta.txt" 2>/dev/null | head -1); [ -z "$ver" ] && ver=$(sed 's/.*://' "$dir/image.txt" 2>/dev/null)
@@ -75,5 +117,27 @@ for dir in "$WORK"/hive-hosted-*/; do
   python3 scripts/convert-evidence.py --evidence "$dir/tree/evidence" --hive-id "$hid" --hive-version "$ver" --cluster "$cluster" \
     --sandbox-runtime "$runtime" --public-repos "$WORK/public-repos.txt" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
     ${LC:+--launch-cost "$LC"}
+  echo "$(python3 -c 'import glob,json,sys;print(sum(len(json.load(open(p))) for p in glob.glob(sys.argv[1]+"/*.json")))' "data/fleet/$hash")" > "$dir/records"
 done
+
+# Summary: make every namespace's outcome visible, so a broken scrape is never
+# mistaken for a hive that stopped publishing.
+ok_count=0
+failed=""
+while read -r ctx ns; do
+  dir="$WORK/$ns"
+  status=$(cat "$dir/status" 2>/dev/null || echo unknown)
+  if [ "$status" = ok ]; then
+    ok_count=$((ok_count+1))
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0)" >&2
+  else
+    failed="$failed $ns($status)"
+    echo "  $ns ($ctx): $status" >&2
+  fi
+done < "$WORK/namespaces.txt"
+echo "summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok" >&2
 echo "done; run scripts/build-index.sh to validate (data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2
+if [ -n "$failed" ]; then
+  echo "ERROR: scrape incomplete, no evidence from:$failed; fix the namespaces above (see the WARN lines) and re-run before committing - until then the nightly per-hive freshness check (14 days by default) is the only signal that these hives are missing" >&2
+  exit 1
+fi

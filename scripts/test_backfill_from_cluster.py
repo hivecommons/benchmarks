@@ -1,0 +1,187 @@
+import glob
+import hashlib
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# One valid evidence bundle (pkg/evidence.Bundle, schema v1): an agent-authored
+# PR, so convert-evidence.py emits exactly one author record.
+BUNDLE = {
+    "repo": "acme/widgets",
+    "number": 7,
+    "created_at": "2026-12-01T10:00:00Z",
+    "updated_at": "2026-12-02T10:00:00Z",
+    "head_sha": "deadbeef",
+    "author": {"kind": "agent", "model": "claude-sonnet-5-5",
+               "backend": "claude", "agent": "fixer"},
+    "merge": {"opened_at": "2026-12-01T10:00:00Z", "at": "2026-12-02T09:00:00Z",
+              "method": "squash"},
+}
+
+# Mocks for the binaries the script shells out to. Behaviour is steered with
+# MOCK_* env vars so one kubectl mock covers every outcome. The bundle is
+# baked in at write time (replace __BUNDLE__).
+KUBECTL_MOCK = '''#!/usr/bin/env python3
+import io, json, os, sys, tarfile
+
+args = sys.argv[1:]
+
+def emit_tar(files):  # {name: bytes | None}; None marks a directory
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in files.items():
+            ti = tarfile.TarInfo(name)
+            if data is None:
+                ti.type = tarfile.DIRTYPE
+                tf.addfile(ti)
+            else:
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+    sys.stdout.buffer.write(buf.getvalue())
+
+if "pods" in args:  # kubectl get pods -o jsonpath={Running pods}
+    if os.environ.get("MOCK_NO_POD"):
+        print("other-pod-xyz")
+    else:
+        print("hive-abc123 other-pod")
+elif "ns" in args and "get" in args:  # kubectl get ns -o name
+    if os.environ.get("MOCK_NO_HIVES"):
+        print("namespace/kube-system")
+    else:
+        print("namespace/hive-hosted-alpha")
+        print("namespace/kube-system")
+elif "deploy" in args:  # kubectl get deploy hive -o jsonpath={image}
+    print("ghcr.io/hivecommons/hive:v9.9.9")
+elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
+    cmd = args[-1]
+    if "evidence" in cmd:
+        if os.environ.get("MOCK_EXEC_FAIL"):
+            sys.exit(1)
+        if os.environ.get("MOCK_EMPTY_EVIDENCE"):
+            emit_tar({"evidence/acme/widgets": None})
+        else:
+            emit_tar({"evidence/acme/widgets/7/deadbeef.json":
+                      json.dumps(json.loads('__BUNDLE__')).encode()})
+    elif "hive.yaml" in cmd:  # meta capture
+        print("hive_id: mock-hive")
+        print("agent_sandbox:")
+        print("  runtime: podman")
+        print("hive 9.9.9")
+sys.exit(0)
+'''
+
+# gh mock: always fails, so the repo-visibility lookup fails open.
+GH_MOCK = '''#!/usr/bin/env python3
+import sys
+print("mock gh: not authenticated", file=sys.stderr)
+sys.exit(1)
+'''
+
+
+class BackfillFromClusterTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        os.makedirs(os.path.join(self.root, "scripts"))
+        os.makedirs(os.path.join(self.root, "data"))
+        for name in ("backfill-from-cluster.sh", "convert-evidence.py",
+                     "costlib.py", "modelid.py"):
+            shutil.copy(os.path.join(HERE, name), os.path.join(self.root, "scripts", name))
+        self.bin = os.path.join(self.root, "mockbin")
+        os.makedirs(self.bin)
+        self.write_bin("kubectl", KUBECTL_MOCK.replace("__BUNDLE__", json.dumps(BUNDLE)))
+        self.write_bin("gh", GH_MOCK)
+        self.work = os.path.join(self.root, "work")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_bin(self, name, src):
+        path = os.path.join(self.bin, name)
+        with open(path, "w") as f:
+            f.write(src)
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+    def run_sh(self, **mock_env):
+        env = dict(os.environ)
+        # mockbin first so kubectl/gh resolve to the mocks; python3, tar,
+        # split, ... keep resolving from the real PATH.
+        env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
+        env.update(mock_env)
+        return subprocess.run(
+            ["bash", os.path.join(self.root, "scripts", "backfill-from-cluster.sh"),
+             "--contexts", "mock-ctx", "--work", self.work],
+            capture_output=True, text=True, env=env)
+
+    def records(self):
+        hive_hash = hashlib.sha256(b"hivecommons-benchmarks/v1/mock-hive").hexdigest()[:16]
+        path = os.path.join(self.root, "data", "fleet", hive_hash, "2026-12.json")
+        with open(path) as f:
+            return json.load(f)
+
+    def fleet_files(self):
+        return glob.glob(os.path.join(self.root, "data", "fleet", "*", "*.json"))
+
+    def status_of(self, ns="hive-hosted-alpha"):
+        with open(os.path.join(self.work, ns, "status")) as f:
+            return f.read().strip()
+
+    def test_clean_scrape_converts_records_and_summarizes(self):
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("hive-hosted-alpha (mock-ctx): ok, records=1", p.stderr)
+        self.assertIn("summary: 1 of 1 namespaces scraped ok", p.stderr)
+        self.assertEqual(self.status_of(), "ok")
+        self.assertEqual(len(self.records()), 1)
+
+    def test_visibility_lookup_failure_warns_and_fails_open(self):
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("repo visibility lookup failed", p.stderr)
+        # fail-open direction: an unreadable visibility means the repo name is
+        # dropped, never published for a repo that might be private
+        self.assertNotIn("repo", self.records()[0]["task"])
+
+    def test_exec_failure_names_the_hive_and_fails_the_run(self):
+        p = self.run_sh(MOCK_EXEC_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("exec-failed", p.stderr)
+        self.assertIn("hive-hosted-alpha", p.stderr)   # failing namespace named
+        self.assertIn("mock-ctx", p.stderr)            # ... with its context
+        self.assertIn("ERROR: scrape incomplete", p.stderr)
+        self.assertEqual(self.status_of(), "exec-failed")
+        self.assertEqual(self.fleet_files(), [])       # nothing published
+
+    def test_no_running_pod_fails_the_run(self):
+        p = self.run_sh(MOCK_NO_POD="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no Running hive- pod", p.stderr)
+        self.assertIn("no-pod", p.stderr)
+        self.assertEqual(self.status_of(), "no-pod")
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_scrape_without_evidence_bundles_fails_the_run(self):
+        p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no evidence bundles", p.stderr)
+        self.assertEqual(self.status_of(), "no-evidence")
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_no_namespaces_matched_fails_the_run(self):
+        p = self.run_sh(MOCK_NO_HIVES="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no hive-hosted-* namespaces matched", p.stderr)
+        self.assertIn("mock-ctx", p.stderr)            # the empty context is named
+        self.assertEqual(self.fleet_files(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
