@@ -15,7 +15,7 @@ covered under [Rollback](#rollback).
 
 ## Detect
 
-Five issues can open on their own. Each links the run that opened it:
+Six issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
@@ -39,6 +39,14 @@ Five issues can open on their own. Each links the run that opened it:
   pricing (`alert-on-pricing-drift`). The site still deployed, but costs use
   stale rates until the changed rows are copied over. Go to
   [Sync the price table](#sync-the-price-table).
+- `benchmarks: live-verify run failed`: a scheduled `live-verify` run failed
+  outside its `continue-on-error` verification steps — the checkout, or the
+  `report` step that opens the issues above (`alert-on-failure`; scheduled
+  runs only). While the run is red the monitor is dark, so the issues above
+  are not being opened either: check the site manually with the curl below,
+  then open the linked run
+  (`gh run view <run-id> --repo hivecommons/benchmarks --log-failed`) and fix
+  the failing step.
 
 Manual and pull request runs open no issue, and push runs never check freshness.
 
@@ -214,7 +222,8 @@ existing issue instead of opening a duplicate, so check the comments for a
 second, different outage.
 
 Close issues by hand when the workflow cannot: the `benchmarks: live site failed verification` issue
-once the live `latest_published_at` is fresh again, the
+once the live `latest_published_at` is fresh again, the `benchmarks: live-verify run failed`
+issue once a scheduled `live-verify` run is green again, the
 `benchmarks: a hive has not published in 14d` issue once each listed hive is
 publishing again or its owner confirmed it was wound down, and any issue whose
 recovery run has not happened yet (the stale and pricing issues close on the

@@ -10,8 +10,11 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    permissions:
-      issues: write
+    outputs:
+      fetch: ${{ steps.fetch.outcome }}
+      page: ${{ steps.page.outcome }}
+      recent: ${{ steps.recent.outcome }}
+      stale: ${{ steps.stale.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,16 +62,24 @@ jobs:
         if: steps.fetch.outcome == 'success'
         continue-on-error: true
         run: python3 scripts/check-freshness.py live-index.json
+  report:
+    # Opened in a job of its own so a failure in `verify` outside the
+    # continue-on-error steps cannot take the reporting path down with it.
+    needs: verify
+    if: always() && (failure() || needs.verify.outputs.fetch == 'failure' || needs.verify.outputs.page == 'failure' || needs.verify.outputs.recent == 'failure' || needs.verify.outputs.stale == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
       - name: Report problems
-        if: steps.fetch.outcome == 'failure' || steps.page.outcome == 'failure' || steps.recent.outcome == 'failure' || steps.stale.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          FETCH: ${{ steps.fetch.outcome }}
-          PAGE: ${{ steps.page.outcome }}
-          RECENT: ${{ steps.recent.outcome }}
-          STALE: ${{ steps.stale.outcome }}
+          FETCH: ${{ needs.verify.outputs.fetch }}
+          PAGE: ${{ needs.verify.outputs.page }}
+          RECENT: ${{ needs.verify.outputs.recent }}
+          STALE: ${{ needs.verify.outputs.stale }}
         run: |
           open_issue() { # $1 title, $2 body
             open=$(gh issue list --state open --search "\"$1\" in:title" --json title \
@@ -82,4 +93,29 @@ jobs:
           if [ "$STALE" = "failure" ]; then
             open_issue "benchmarks: no new fleet records in 24h" \
               "The newest fleet record in the live index is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
+          fi
+  alert-on-failure:
+    # The monitor's own failure path, mirroring pages.yml: a red scheduled run
+    # (a failed verify step outside the continue-on-error checks, or a failed
+    # report step) must raise an issue, or the monitor goes dark silently.
+    if: failure() && github.event_name == 'schedule'
+    needs: [verify, report]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: live-verify run failed"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" \
+              --body "The live-verify run itself failed (a step outside the continue-on-error verifications, or the report step): $RUN_URL. While it is red, site problems raise no issue either, so check the site manually per runbooks/pages-deploy-failed.md (Detect)."
+          else
+            gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
           fi
