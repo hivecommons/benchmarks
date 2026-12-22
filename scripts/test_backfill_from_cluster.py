@@ -131,7 +131,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         return glob.glob(os.path.join(self.root, "data", "fleet", "*", "*.json"))
 
     def status_of(self, ns="hive-hosted-alpha"):
-        with open(os.path.join(self.work, ns, "status")) as f:
+        with open(os.path.join(self.work, "mock-ctx", ns, "status")) as f:
             return f.read().strip()
 
     def test_clean_scrape_converts_records_and_summarizes(self):
@@ -141,6 +141,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("summary: 1 of 1 namespaces scraped ok", p.stderr)
         self.assertEqual(self.status_of(), "ok")
         self.assertEqual(len(self.records()), 1)
+        self.assertIn("done; run scripts/build-index.sh", p.stderr)
 
     def test_visibility_lookup_failure_warns_and_fails_open(self):
         p = self.run_sh()
@@ -174,6 +175,15 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("no evidence bundles", p.stderr)
         self.assertEqual(self.status_of(), "no-evidence")
         self.assertEqual(self.fleet_files(), [])
+
+    def test_stale_tree_from_earlier_run_does_not_mask_empty_scrape(self):
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")   # same --work dir, now dirty
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no evidence bundles", p.stderr)
+        self.assertEqual(self.status_of(), "no-evidence")
+        self.assertNotIn("done; run", p.stderr)    # no commit hint on failure
 
     def test_no_namespaces_matched_fails_the_run(self):
         p = self.run_sh(MOCK_NO_HIVES="1")

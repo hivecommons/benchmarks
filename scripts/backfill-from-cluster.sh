@@ -14,8 +14,8 @@
 #
 # Every namespace matching the hive-hosted-* selector must produce evidence:
 # the run records a per-namespace outcome (ok / no-pod / exec-failed /
-# no-evidence in <work>/<ns>/status), prints a summary, and exits nonzero when
-# any namespace came up empty, so a broken scrape never looks like hives that
+# no-evidence in <work>/<ctx>/<ns>/status), prints a summary, and exits nonzero when
+# any namespace came up empty (or when no namespace matched at all), so a broken scrape never looks like hives that
 # stopped publishing (the only other signal is the nightly per-hive freshness
 # check, 14 days by default — see runbooks/pages-deploy-failed.md).
 set -euo pipefail
@@ -35,7 +35,7 @@ done
 mkdir -p "$WORK"
 
 pull() { # ctx ns
-  local ctx=$1 ns=$2 dir="$WORK/$2" pod status
+  local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status
   mkdir -p "$dir"
   pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep '^hive-' | head -1 || true)
   if [ -z "$pod" ]; then
@@ -43,6 +43,8 @@ pull() { # ctx ns
     echo "WARN $ctx/$ns: no Running hive- pod found; not scraped (pod restarting or crashed?)" >&2
     return 0
   fi
+  # fresh tree every run: leftovers from an earlier scrape must not count as evidence
+  rm -rf "$dir/tree"
   mkdir -p "$dir/tree"
   status=ok
   if ! kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir/tree" 2>/dev/null; then
@@ -79,7 +81,7 @@ if [ ! -s "$WORK/namespaces.txt" ]; then
 fi
 
 # Repo visibility: one GraphQL call per 60 repos.
-find "$WORK" -path '*/tree/evidence/*' -mindepth 5 -maxdepth 5 -type d | awk -F/ '{print $(NF-1)"/"$NF}' | sort -u > "$WORK/repos.txt"
+find "$WORK" -path '*/tree/evidence/*' -mindepth 6 -maxdepth 6 -type d | awk -F/ '{print $(NF-1)"/"$NF}' | sort -u > "$WORK/repos.txt"
 : > "$WORK/public-repos.txt"
 if [ -s "$WORK/repos.txt" ] && command -v gh >/dev/null; then
   split -l 60 "$WORK/repos.txt" "$WORK/repos.chunk."
@@ -100,14 +102,14 @@ for v in (d.get("data") or {}).values():
 fi
 echo "public repos: $(wc -l < "$WORK/public-repos.txt") of $(wc -l < "$WORK/repos.txt")" >&2
 
-for dir in "$WORK"/hive-hosted-*/; do
+# Convert only the (context, namespace) pairs this run matched and scraped
+# cleanly; a missing status file counts as not ok. Stale work-dir leftovers
+# from earlier runs are never converted.
+while read -r ctx ns; do
+  dir="$WORK/$ctx/$ns"
+  [ "$(cat "$dir/status" 2>/dev/null || echo unknown)" = ok ] || continue
   [ -d "$dir/tree/evidence" ] || continue
   [ "$(find "$dir/tree/evidence" -name '*.json' | head -1)" ] || continue
-  # only convert namespaces this run scraped cleanly: a stale tree left in the
-  # work dir by an earlier run must not republish records for a hive whose
-  # scrape just failed (and whose status below says so).
-  [ "$(cat "$dir/status" 2>/dev/null || echo ok)" = ok ] || continue
-  ns=$(basename "$dir")
   hid=$(awk '/^hive_id:/{print $2}' "$dir/meta.txt" 2>/dev/null | head -1); [ -z "$hid" ] && hid=${ns#hive-hosted-}
   ver=$(awk '/^hive /{print $2}' "$dir/meta.txt" 2>/dev/null | head -1); [ -z "$ver" ] && ver=$(sed 's/.*://' "$dir/image.txt" 2>/dev/null)
   runtime=$(awk '/^agent_sandbox:/,0' "$dir/meta.txt" | awk '/runtime:/{print $2}' | head -1); [ -z "$runtime" ] && runtime=none
@@ -118,14 +120,14 @@ for dir in "$WORK"/hive-hosted-*/; do
     --sandbox-runtime "$runtime" --public-repos "$WORK/public-repos.txt" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
     ${LC:+--launch-cost "$LC"}
   echo "$(python3 -c 'import glob,json,sys;print(sum(len(json.load(open(p))) for p in glob.glob(sys.argv[1]+"/*.json")))' "data/fleet/$hash")" > "$dir/records"
-done
+done < "$WORK/namespaces.txt"
 
 # Summary: make every namespace's outcome visible, so a broken scrape is never
 # mistaken for a hive that stopped publishing.
 ok_count=0
 failed=""
 while read -r ctx ns; do
-  dir="$WORK/$ns"
+  dir="$WORK/$ctx/$ns"
   status=$(cat "$dir/status" 2>/dev/null || echo unknown)
   if [ "$status" = ok ]; then
     ok_count=$((ok_count+1))
@@ -136,8 +138,8 @@ while read -r ctx ns; do
   fi
 done < "$WORK/namespaces.txt"
 echo "summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok" >&2
-echo "done; run scripts/build-index.sh to validate (data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2
 if [ -n "$failed" ]; then
   echo "ERROR: scrape incomplete, no evidence from:$failed; fix the namespaces above (see the WARN lines) and re-run before committing - until then the nightly per-hive freshness check (14 days by default) is the only signal that these hives are missing" >&2
   exit 1
 fi
+echo "done; run scripts/build-index.sh to validate (data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2

@@ -69,7 +69,8 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   the hub publisher ships) rather than its own spoke publisher, a failed
   scrape on the operator's machine looks identical to a silent hive. That
   script records a per-namespace outcome, prints a summary, and exits nonzero
-  when a namespace matched but produced no evidence — re-run it and read its
+  when a namespace matched but produced no evidence, or when no
+  hive-hosted-* namespace matched at all — re-run it and read its
   summary before investigating the hive itself. The data cannot say why a hive
   went quiet, but it narrows the cause before you ask. The `--per-hive` output
   names each silent hive's recently worked
