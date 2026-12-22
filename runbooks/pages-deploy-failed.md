@@ -90,7 +90,9 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   mean the work stopped, a wind-down, while agents still merging in those
   repos with no records arriving points at a broken export. A hive whose
   records all carry `repo_consent: false` has no `source.org` and no repo
-  names to address, so only its owner can recognize the hive id. Compare
+  names to address, so only its owner can recognize the hive id — and if no
+  owner replies, that hive's row of a silent-hives issue ends by dormancy
+  (see [After the incident](#after-the-incident)). Compare
   the silent hive's last `source.hive_version` with the
   versions the still-publishing fleet runs (read both from the newest record
   of each hive under `data/fleet/`): a hive frozen many releases behind while
@@ -233,7 +235,11 @@ Close issues by hand when the workflow cannot: the `benchmarks: live site failed
 once the live `latest_published_at` is fresh again, the `benchmarks: live-verify run failed`
 issue once a scheduled `live-verify` run is green again, the
 `benchmarks: a hive has not published in 14d` issue once each listed hive is
-publishing again or its owner confirmed it was wound down, and any issue whose
+publishing again, its owner confirmed it was wound down, or it aged past the
+90-day dormancy threshold (`--dormant-days`) — the check's own wind-down
+determination, and the only end a consent-opted-out hive's row can reach,
+because it publishes no org or repo name its owner could be addressed by —
+and any issue whose
 recovery run has not happened yet (the stale and pricing issues close on the
 next nightly run, so close them manually if you need to clear them sooner). A
 stale open issue otherwise suppresses new alerts of its class.
