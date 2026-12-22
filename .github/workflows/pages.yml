@@ -30,7 +30,7 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Site unit tests
-        run: node --test site/app.test.js
+        run: node --test site/*.test.js
       - name: Pricing drift check (alerts on nightly runs only)
         id: pricing
         continue-on-error: true

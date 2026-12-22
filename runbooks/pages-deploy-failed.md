@@ -29,8 +29,10 @@ Five issues can open on their own. Each links the run that opened it:
   one hive silent case below.
 - `benchmarks: live site failed verification`: the hourly `live-verify` workflow
   could not fetch the served `https://hivecommons.dev/benchmarks/data/index.json`,
-  found its `generated_at` older than 26h, or found a `source_commit` that is not
-  on `main`. The pipeline may be green. Check the custom domain, DNS and
+  found its `generated_at` older than 26h, found a `source_commit` that is not
+  on `main`, or could not fetch the served page itself
+  (`https://hivecommons.dev/benchmarks/` or its `app.js`) or fetched a page that
+  is not the leaderboard. The pipeline may be green. Check the custom domain, DNS and
   certificate, the `github-pages` environment, and then go to [Triage](#triage).
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go`: the
   nightly scheduled run found `schema/pricing.json` out of step with hive's
@@ -120,7 +122,7 @@ Reproduce the build locally, the same way CI runs it:
 ```sh
 pip install jsonschema
 python3 -m unittest discover -s scripts -p 'test_*.py'
-node --test site/app.test.js
+node --test site/*.test.js
 scripts/build-index.sh
 scripts/check-no-temp-artifacts.sh
 ```

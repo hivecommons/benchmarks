@@ -488,6 +488,13 @@
     $("#f-split").addEventListener("change", () => { persistSplit($("#f-split").checked); render(); });
     render();
   }).catch((err) => {
-    $("#meta").textContent = err.message;
+    // The user-visible surface is the banner (#120: the #meta line alone was too
+    // easy to miss); the console is the diagnosable one, since nothing reports a
+    // client-side regression otherwise.
+    console.error(err);
+    $("#meta").textContent = "the leaderboard failed to render";
+    const b = $("#banner");
+    b.hidden = false;
+    b.textContent = `Error: ${err.message} — reload the page; if it persists, please open an issue.`;
   });
 })();

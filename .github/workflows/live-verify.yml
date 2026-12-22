@@ -23,6 +23,19 @@ jobs:
           curl -sSL --fail --retry 3 --max-time 60 \
             -o live-index.json https://hivecommons.dev/benchmarks/data/index.json
           jq -e . live-index.json > /dev/null
+      - name: Fetch live page
+        # The data file can be fine while a missing asset or a broken deploy
+        # leaves the rendered leaderboard blank (#120), so check the page and
+        # its script too, not just the JSON the pipeline serves.
+        id: page
+        continue-on-error: true
+        run: |
+          curl -sSL --fail --retry 3 --max-time 60 \
+            -o live-page.html https://hivecommons.dev/benchmarks/
+          curl -sSL --fail --retry 3 --max-time 60 \
+            -o /dev/null https://hivecommons.dev/benchmarks/app.js
+          grep -q 'id="by-model"' live-page.html   # the served page is the real leaderboard
+          grep -q 'src="app.js"' live-page.html    # ...and it loads the script we just fetched
       - name: Live index is recent and from main
         id: recent
         if: steps.fetch.outcome == 'success'
@@ -47,12 +60,13 @@ jobs:
         continue-on-error: true
         run: python3 scripts/check-freshness.py live-index.json
       - name: Report problems
-        if: steps.fetch.outcome == 'failure' || steps.recent.outcome == 'failure' || steps.stale.outcome == 'failure'
+        if: steps.fetch.outcome == 'failure' || steps.page.outcome == 'failure' || steps.recent.outcome == 'failure' || steps.stale.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FETCH: ${{ steps.fetch.outcome }}
+          PAGE: ${{ steps.page.outcome }}
           RECENT: ${{ steps.recent.outcome }}
           STALE: ${{ steps.stale.outcome }}
         run: |
@@ -61,9 +75,9 @@ jobs:
               | jq --arg t "$1" '[.[] | select(.title == $t)] | length')
             if [ "$open" = "0" ]; then gh issue create --title "$1" --body "$2"; fi
           }
-          if [ "$FETCH" = "failure" ] || [ "$RECENT" = "failure" ]; then
+          if [ "$FETCH" = "failure" ] || [ "$PAGE" = "failure" ] || [ "$RECENT" = "failure" ]; then
             open_issue "benchmarks: live site failed verification" \
-              "The served https://hivecommons.dev/benchmarks/data/index.json was unreachable, older than 26h, or not from main ($RUN_URL). Follow runbooks/pages-deploy-failed.md (Detect: live site verification)."
+              "The served site failed verification: its data (https://hivecommons.dev/benchmarks/data/index.json) was unreachable, older than 26h, or not from main, or the page itself (https://hivecommons.dev/benchmarks/ or its app.js) was unreachable or not the leaderboard ($RUN_URL). Follow runbooks/pages-deploy-failed.md (Detect: live site verification)."
           fi
           if [ "$STALE" = "failure" ]; then
             open_issue "benchmarks: no new fleet records in 24h" \
