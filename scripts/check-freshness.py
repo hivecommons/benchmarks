@@ -22,10 +22,13 @@ human can tell a wind-down from a broken export.
 An old newest record does not by itself mean a hive stopped: a hive that is
 running but opened and reviewed no new PR has nothing to publish. With
 --hub-status (a saved copy of the hub's GET /api/hub/benchmarks) a hive whose
-exporter reached the hub within --max-silent-days (last_contact, sent even
-when there is nothing new) is listed as idle and does not fail. Without the
-file, or while the hub or a hive is too old to report last_contact, the hive
-stays silent: unknown is never read as healthy.
+exporter reached the hub within --max-silent-days (last_contact) is listed as
+idle and does not fail. No hub reports last_contact yet: the field arrives
+with hivecommons/hive#26656 and reaches each hub and spoke only as it
+upgrades, so until then the status file carries nothing and every quiet hive
+stays silent, exactly as without the file. Without the file, or while the hub
+or a hive is too old to report last_contact, the hive stays silent too:
+unknown is never read as healthy.
 
 Usage: check-freshness.py [--max-age-hours N] [index.json]
        check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
@@ -70,12 +73,16 @@ def load_contacts(path):
 
 
 def in_contact(day, max_silent_d, now):
-    """True when a last_contact date is valid and no older than max_silent_d."""
+    """True when a last_contact date is valid and no older than max_silent_d.
+
+    A future date (skewed clock, corrupt value) is not contact either.
+    """
     try:
         seen = dt.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
     except (TypeError, ValueError):
         return False
-    return (now - seen).total_seconds() / 86400 <= max_silent_d
+    age_d = (now - seen).total_seconds() / 86400
+    return 0 <= age_d <= max_silent_d
 
 
 def check_hives(index, max_silent_d, dormant_d, now, contacts=None):

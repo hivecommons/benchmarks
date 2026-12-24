@@ -71,19 +71,25 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
 - One hive silent: `latest_published_at` is fresh, but one hive's own
   `hives[].latest_published_at` is old, so its leaderboard rows are frozen at
   its last month. List them with
-  `scripts/build-index.sh && python3 scripts/check-freshness.py --per-hive`
+  `scripts/build-index.sh && python3 scripts/check-freshness.py --per-hive
+  --hub-status /tmp/hub-status.json`, after saving the hub's status there
+  as the nightly run does (`curl -fsSL
+  https://hive.hivecommons.dev/api/hub/benchmarks > /tmp/hub-status.json`)
   (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
   as dormant and do not fail, so a wound-down hive alerts once, not forever).
   Silent does not mean stopped. A hive publishes a record only when an agent
   opened or reviewed a PR, so a hive that is running but advisory-only,
-  paused or out of model quota also goes quiet. The nightly run passes the
-  hub's status (`--hub-status`, a saved copy of
-  `https://hive.hivecommons.dev/api/hub/benchmarks`) and lists a hive with a
-  recent `last_contact` as idle instead. A hive or hub too old to report
-  `last_contact` still shows as silent, so check the hive itself (`/api/status`)
-  before calling it a wind-down: `benchmarks.publish: true`, no
-  `benchmarks.last_error` and zero records from
-  `/api/benchmarks/export?since=<watermark_at>` mean idle.
+  paused or out of model quota also goes quiet. With the hub's status a hive
+  whose exporter reached the hub within the same 14 days (`last_contact`) is
+  listed as idle instead — including past the 90-day dormancy threshold:
+  contact, not record age, ends the alert. No hub reports `last_contact` yet:
+  the field arrives with hivecommons/hive#26656 and reaches each hub and
+  spoke only as it upgrades, so until then the fetch finds nothing, every
+  quiet hive is reported silent and the idle category cannot appear. A hive
+  or hub too old to report `last_contact` shows as silent too, so check the
+  hive itself (`/api/status`) before calling it a wind-down:
+  `benchmarks.publish: true`, no `benchmarks.last_error` and zero records
+  from `/api/benchmarks/export?since=<watermark_at>` mean idle.
   Rule out a local cause first: if the silent hive's records arrive through
   the manual backfill (`scripts/backfill-from-cluster.sh`, the stopgap until
   the hub publisher ships) rather than its own spoke publisher, a failed
@@ -97,8 +103,9 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   repos (from its consented records), which gives an org member a handle
   besides the anonymous hash and a second signal: repos that went quiet at
   the same time as the records — or an org or repo that no longer exists —
-  mean the agent work stopped (an idle hive or a wind-down), while agents still merging in those
-  repos with no records arriving points at a broken export. A hive whose
+  mean the agent work stopped (an idle hive or a wind-down), while agents
+  still merging in those repos with no records arriving points at a broken
+  export. A hive whose
   records all carry `repo_consent: false` has no `source.org` and no repo
   names to address, so only its owner can recognize the hive id — and if no
   owner replies, that hive's row of a silent-hives issue ends by dormancy
@@ -235,11 +242,11 @@ linking the recovering run:
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
   a nightly scheduled run finds no drift.
 - `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
-  run finds no hive 14 to 90 days silent: each one is publishing again, idle but
-  in contact with the hub, or aged past the 90-day dormancy threshold (`--dormant-days`). Dormancy is the
-  check's own wind-down determination, and where a consent-opted-out hive that
-  is not in contact with the hub ends up, because it publishes no org or repo
-  name its owner could be addressed by.
+  run finds no hive 14 to 90 days silent: each one is publishing again, idle
+  but in contact with the hub, or aged past the 90-day dormancy threshold
+  (`--dormant-days`). Dormancy is the check's own wind-down determination, and
+  where a consent-opted-out hive that is not in contact with the hub ends up,
+  because it publishes no org or repo name its owner could be addressed by.
 
 While one of these issues is open, a repeat failure comments its run URL on the
 existing issue instead of opening a duplicate, so check the comments for a

@@ -137,7 +137,8 @@ class CheckHivesTest(unittest.TestCase):
 
     def test_old_missing_or_bad_contact_stays_silent(self):
         index = {"hives": [hive("a", "2026-11-07T12:00:00Z")]}
-        for contacts in (None, {}, {"b": "2026-12-07"}, {"a": "2026-11-20"}, {"a": "today"}, {"a": None}):
+        for contacts in (None, {}, {"b": "2026-12-07"}, {"a": "2026-11-20"}, {"a": "today"}, {"a": None},
+                         {"a": "2026-12-08"}, {"a": "9999-12-31"}):  # future: skew or corruption, not contact
             ok, msg = cf.check_hives(index, 14, 90, NOW, contacts)
             self.assertFalse(ok, contacts)
             self.assertIn("silent: 1 of 1", msg)

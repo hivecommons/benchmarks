@@ -47,7 +47,7 @@ jobs:
       - name: Fetch hub publisher status
         if: github.event_name == 'schedule'
         continue-on-error: true
-        run: curl -fsSL --retry 3 --max-time 30 -o "$RUNNER_TEMP/hub-status.json" https://hive.hivecommons.dev/api/hub/benchmarks
+        run: curl -sSL --fail --retry 3 --max-time 30 -o "$RUNNER_TEMP/hub-status.json" https://hive.hivecommons.dev/api/hub/benchmarks
       - name: Per-hive freshness
         id: hive_freshness
         if: github.event_name == 'schedule'
