@@ -80,12 +80,13 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   Silent does not mean stopped. A hive publishes a record only when an agent
   opened or reviewed a PR, so a hive that is running but advisory-only,
   paused or out of model quota also goes quiet. With the hub's status a hive
-  whose exporter reached the hub within the same 14 days (`last_contact`) is
+  that contacted the hub within the same 14 days (`last_contact`) is
   listed as idle instead — including past the 90-day dormancy threshold:
-  contact, not record age, ends the alert. No hub reports `last_contact` yet:
-  the field arrives with hivecommons/hive#26656 and reaches each hub and
-  spoke only as it upgrades, so until then the fetch finds nothing, every
-  quiet hive is reported silent and the idle category cannot appear. A hive
+  contact, not record age, ends the alert. `last_contact` arrived with
+  hivecommons/hive#26659 (merged 2026-12-24): a spoke with nothing new to
+  publish still checks in with the hub, and only a spoke running a build
+  with that change sends one, so a healthy hive on an older build is
+  reported silent until it upgrades. A hive
   or hub too old to report `last_contact` shows as silent too, so check the
   hive itself (`/api/status`) before calling it a wind-down:
   `benchmarks.publish: true`, no `benchmarks.last_error` and zero records

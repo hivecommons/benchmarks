@@ -21,14 +21,14 @@ human can tell a wind-down from a broken export.
 
 An old newest record does not by itself mean a hive stopped: a hive that is
 running but opened and reviewed no new PR has nothing to publish. With
---hub-status (a saved copy of the hub's GET /api/hub/benchmarks) a hive whose
-exporter reached the hub within --max-silent-days (last_contact) is listed as
-idle and does not fail. No hub reports last_contact yet: the field arrives
-with hivecommons/hive#26656 and reaches each hub and spoke only as it
-upgrades, so until then the status file carries nothing and every quiet hive
-stays silent, exactly as without the file. Without the file, or while the hub
-or a hive is too old to report last_contact, the hive stays silent too:
-unknown is never read as healthy.
+--hub-status (a saved copy of the hub's GET /api/hub/benchmarks) a hive that
+contacted the hub within --max-silent-days (last_contact) is listed as idle
+and does not fail. last_contact arrived with hivecommons/hive#26659 (merged
+2026-12-24): a spoke with nothing new to publish still checks in with the
+hub, and only a spoke running a build with that change sends one, so a
+healthy hive on an older build stays silent until it upgrades. Without the
+file, or while the hub or a hive is too old to report last_contact, the hive
+stays silent too: unknown is never read as healthy.
 
 Usage: check-freshness.py [--max-age-hours N] [index.json]
        check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
