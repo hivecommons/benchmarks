@@ -26,9 +26,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install --quiet jsonschema
+      - run: pip install --quiet jsonschema "coverage>=7.10"
       - name: Unit tests
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+        # Branch coverage over scripts/ with a floor just under today's 94%,
+        # so a script cannot lose its tests without a red check (#132).
+        # patch=subprocess in .coveragerc also measures validate.py, which
+        # its tests run as a subprocess.
+        run: |
+          python3 -m coverage run --rcfile=.coveragerc -m unittest discover -s scripts -p 'test_*.py'
+          python3 -m coverage combine --rcfile=.coveragerc
+          python3 -m coverage report --rcfile=.coveragerc --fail-under=90
       - name: Site unit tests
         run: node --test site/*.test.js
       - name: Pricing drift check (alerts on nightly runs only)

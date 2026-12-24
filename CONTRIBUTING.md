@@ -19,7 +19,8 @@
   CI generates it.
 * `scripts/build-index.sh` needs `jq` and `python3`, plus `jsonschema` (`pip install jsonschema`) for validation.
 * CI also runs three checks you can run locally before pushing:
-  `python3 -m unittest discover -s scripts -p 'test_*.py'` (unit tests for the scripts),
+  `python3 -m unittest discover -s scripts -p 'test_*.py'` (unit tests for the scripts; in CI they
+  run under `coverage` with a 90% floor over `scripts/`, see `.coveragerc`),
   `node --test site/*.test.js` (unit tests for the leaderboard statistics in `site/app.js`, plus a
   boot smoke test that drives the full page render in a stub DOM against an index built by
   `scripts/build-index.py`; Node 18+ and python3, no other dependencies) and

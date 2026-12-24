@@ -1,0 +1,17 @@
+# Coverage for the scripts/ unit suite; the pages workflow enforces a 90%
+# floor on it (#132). Measured 94% branch coverage at introduction.
+[run]
+branch = True
+source = scripts
+omit =
+    */test_*.py
+# Subprocess runs (validate.py, the python under build-index.sh) each write
+# their own data file; `coverage combine` merges them before the report.
+parallel = True
+# Measure Python subprocesses (needs coverage>=7.10): this sets an env var
+# that the .pth file shipped in the coverage wheel picks up.
+patch = subprocess
+
+[report]
+# When the floor fails, name the missing lines in the CI log.
+show_missing = True
