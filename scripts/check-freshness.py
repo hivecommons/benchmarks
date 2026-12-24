@@ -19,11 +19,19 @@ only bury a newly silent hive. A hive that opts out (benchmarks.publish:
 false) stops publishing and becomes silent too, which is the point: only a
 human can tell a wind-down from a broken export.
 
+An old newest record does not by itself mean a hive stopped: a hive that is
+running but opened and reviewed no new PR has nothing to publish. With
+--hub-status (a saved copy of the hub's GET /api/hub/benchmarks) a hive whose
+exporter reached the hub within --max-silent-days (last_contact, sent even
+when there is nothing new) is listed as idle and does not fail. Without the
+file, or while the hub or a hive is too old to report last_contact, the hive
+stays silent: unknown is never read as healthy.
+
 Usage: check-freshness.py [--max-age-hours N] [index.json]
-       check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [index.json]
+       check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
 
 Stdlib only. Prints the status line first; --per-hive adds one line per
-silent or dormant hive with its latest_published_at, age and — where the
+silent, idle or dormant hive with its latest_published_at, age and — where the
 hive publishes consented repo names (index.hives[].repos, build-index.py) —
 the repos it last worked on, so an org member can recognize the hive and
 cross-check those repos' activity.
@@ -51,9 +59,29 @@ def check(index, max_age_h, now):
     return status == "fresh", f"{status}: latest_published_at={latest} age_h={age_h:.1f} max_age_h={max_age_h:g}"
 
 
-def check_hives(index, max_silent_d, dormant_d, now):
+def load_contacts(path):
+    """Return the hub's {hive_id: YYYY-MM-DD} last_contact map, or {} when unavailable."""
+    try:
+        with open(path) as f:
+            contacts = json.load(f).get("last_contact")
+    except (OSError, ValueError, AttributeError):
+        contacts = None
+    return contacts if isinstance(contacts, dict) else {}
+
+
+def in_contact(day, max_silent_d, now):
+    """True when a last_contact date is valid and no older than max_silent_d."""
+    try:
+        seen = dt.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return (now - seen).total_seconds() / 86400 <= max_silent_d
+
+
+def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
     """Return (ok, message) for the per-hive check; message is multi-line."""
-    silent, dormant, fresh = [], [], 0
+    silent, idle, dormant, fresh = [], [], [], 0
+    contacts = contacts or {}
     for h in index.get("hives") or []:
         if h.get("synthetic"):
             continue
@@ -72,17 +100,22 @@ def check_hives(index, max_silent_d, dormant_d, now):
             line += f" repos={shown}{more}"
         if age_d <= max_silent_d:
             fresh += 1
+        elif in_contact(contacts.get(hid), max_silent_d, now):
+            idle.append(f"{line} last_contact={contacts[hid]}")
         elif age_d <= dormant_d:
             silent.append(line)
         else:
             dormant.append(line)
-    total = fresh + len(silent) + len(dormant)
+    total = fresh + len(silent) + len(idle) + len(dormant)
     status = "silent" if silent else "fresh"
     head = (f"{status}: {len(silent)} of {total} hives have not published in {max_silent_d:g}d "
-            f"(dormant, not alerted: {len(dormant)} past {dormant_d:g}d)")
+            f"(dormant, not alerted: {len(dormant)} past {dormant_d:g}d; "
+            f"idle, not alerted: {len(idle)} still in contact with the hub)")
     lines = [head]
     if silent:
         lines += ["silent:"] + silent
+    if idle:
+        lines += ["idle:"] + idle
     if dormant:
         lines += ["dormant:"] + dormant
     return not silent, "\n".join(lines)
@@ -94,6 +127,7 @@ def main(argv=None):
     ap.add_argument("--per-hive", action="store_true", help="check each hive instead of the fleet aggregate")
     ap.add_argument("--max-silent-days", type=float, default=14.0)
     ap.add_argument("--dormant-days", type=float, default=90.0)
+    ap.add_argument("--hub-status", help="saved GET /api/hub/benchmarks response; hives in contact with the hub are idle, not silent")
     ap.add_argument("index", nargs="?", default="data/index.json")
     args = ap.parse_args(argv)
     if args.per_hive and args.dormant_days < args.max_silent_days:
@@ -102,7 +136,8 @@ def main(argv=None):
         index = json.load(f)
     now = dt.datetime.now(dt.timezone.utc)
     if args.per_hive:
-        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now)
+        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now,
+                              load_contacts(args.hub_status) if args.hub_status else None)
     else:
         ok, msg = check(index, args.max_age_hours, now)
     print(msg, file=sys.stdout if ok else sys.stderr)

@@ -74,6 +74,16 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   `scripts/build-index.sh && python3 scripts/check-freshness.py --per-hive`
   (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
   as dormant and do not fail, so a wound-down hive alerts once, not forever).
+  Silent does not mean stopped. A hive publishes a record only when an agent
+  opened or reviewed a PR, so a hive that is running but advisory-only,
+  paused or out of model quota also goes quiet. The nightly run passes the
+  hub's status (`--hub-status`, a saved copy of
+  `https://hive.hivecommons.dev/api/hub/benchmarks`) and lists a hive with a
+  recent `last_contact` as idle instead. A hive or hub too old to report
+  `last_contact` still shows as silent, so check the hive itself (`/api/status`)
+  before calling it a wind-down: `benchmarks.publish: true`, no
+  `benchmarks.last_error` and zero records from
+  `/api/benchmarks/export?since=<watermark_at>` mean idle.
   Rule out a local cause first: if the silent hive's records arrive through
   the manual backfill (`scripts/backfill-from-cluster.sh`, the stopgap until
   the hub publisher ships) rather than its own spoke publisher, a failed
@@ -87,18 +97,16 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   repos (from its consented records), which gives an org member a handle
   besides the anonymous hash and a second signal: repos that went quiet at
   the same time as the records — or an org or repo that no longer exists —
-  mean the work stopped, a wind-down, while agents still merging in those
+  mean the agent work stopped (an idle hive or a wind-down), while agents still merging in those
   repos with no records arriving points at a broken export. A hive whose
   records all carry `repo_consent: false` has no `source.org` and no repo
   names to address, so only its owner can recognize the hive id — and if no
   owner replies, that hive's row of a silent-hives issue ends by dormancy
-  (see [After the incident](#after-the-incident)). Compare
-  the silent hive's last `source.hive_version` with the
-  versions the still-publishing fleet runs (read both from the newest record
-  of each hive under `data/fleet/`): a hive frozen many releases behind while
-  the fleet moved on stopped upgrading entirely — a wind-down or a dead hub —
-  whereas a hive on a current version that went quiet points at a fresh
-  export break. One
+  (see [After the incident](#after-the-incident)). Do not
+  read anything into the silent hive's last `source.hive_version`: it is
+  stamped only when a record is published, so it freezes for an idle hive that
+  upgrades daily just as it does for a dead one. The running version is in the
+  hive's own `/api/version`. One
   silent-failure mode is already known: before hivecommons/hive#18887
   (2026-11-18), the spoke publisher wedged permanently on a hub 413 (batch
   capped by record count, the identical batch retried forever) and surfaced
@@ -227,11 +235,11 @@ linking the recovering run:
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
   a nightly scheduled run finds no drift.
 - `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
-  run finds no hive 14 to 90 days silent: each one is publishing again or aged
-  past the 90-day dormancy threshold (`--dormant-days`). Dormancy is the
-  check's own wind-down determination, and the only end a consent-opted-out
-  hive's row can reach, because it publishes no org or repo name its owner
-  could be addressed by.
+  run finds no hive 14 to 90 days silent: each one is publishing again, idle but
+  in contact with the hub, or aged past the 90-day dormancy threshold (`--dormant-days`). Dormancy is the
+  check's own wind-down determination, and where a consent-opted-out hive that
+  is not in contact with the hub ends up, because it publishes no org or repo
+  name its owner could be addressed by.
 
 While one of these issues is open, a repeat failure comments its run URL on the
 existing issue instead of opening a duplicate, so check the comments for a

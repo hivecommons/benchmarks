@@ -126,6 +126,22 @@ class CheckHivesTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("not a UTC timestamp", msg)
 
+    def test_hive_in_contact_with_hub_is_idle(self):
+        # old records, but its exporter reached the hub: nothing new to publish
+        index = {"hives": [hive("a", "2026-11-07T12:00:00Z"), hive("old", "2026-07-01T00:00:00Z")]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW, {"a": "2026-12-07", "old": "2026-12-06"})
+        self.assertTrue(ok, msg)
+        self.assertIn("idle, not alerted: 2", msg)
+        self.assertIn("idle:\n  a latest_published_at=2026-11-07T12:00:00Z age_d=30.0 last_contact=2026-12-07", msg)
+        self.assertNotIn("dormant:", msg)
+
+    def test_old_missing_or_bad_contact_stays_silent(self):
+        index = {"hives": [hive("a", "2026-11-07T12:00:00Z")]}
+        for contacts in (None, {}, {"b": "2026-12-07"}, {"a": "2026-11-20"}, {"a": "today"}, {"a": None}):
+            ok, msg = cf.check_hives(index, 14, 90, NOW, contacts)
+            self.assertFalse(ok, contacts)
+            self.assertIn("silent: 1 of 1", msg)
+
     def test_no_hives_passes(self):
         # losing every hive is the aggregate check's job
         for index in ({}, {"hives": []}):
@@ -175,6 +191,22 @@ class MainTest(unittest.TestCase):
         rc, out, _ = self.run_main(index, "--per-hive", "--dormant-days", "15")
         self.assertEqual(rc, 0)
         self.assertIn("dormant:", out)
+
+    def test_hub_status_file(self):
+        now = dt.datetime.now(dt.timezone.utc)
+        old = (now - dt.timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        index = {"hives": [hive("b", old)]}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "hub.json")
+            rc, _, _ = self.run_main(index, "--per-hive", "--hub-status", path)  # fetch failed
+            self.assertEqual(rc, 1)
+            for body, want in ((json.dumps({"last_contact": {"b": now.strftime("%Y-%m-%d")}}), 0),
+                               (json.dumps({"hives": {"b": 3}}), 1),  # hub predates last_contact
+                               ("[]", 1), ("<html>", 1), ("", 1)):
+                with open(path, "w") as f:
+                    f.write(body)
+                rc, _, _ = self.run_main(index, "--per-hive", "--hub-status", path)
+                self.assertEqual(rc, want, body)
 
 
 if __name__ == "__main__":
