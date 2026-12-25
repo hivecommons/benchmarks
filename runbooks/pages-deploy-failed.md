@@ -243,7 +243,7 @@ so the fix stays.
 
 ## After the incident
 
-The `pages` workflow closes four of the alert issues itself, with a comment
+The `pages` workflow closes four of the alert issues, with a comment
 linking the recovering run:
 
 - `pages: build or deploy failed` closes when a scheduled or `main` push run
@@ -265,12 +265,11 @@ second, different outage. The silent-hives issue is the exception: it gets no
 repeat comments, so read the newest nightly run's `Per-hive freshness` step for
 the current list.
 
-Close issues by hand when the workflow cannot: the `benchmarks: live site failed verification` issue
-once the live `latest_published_at` is fresh again, the `benchmarks: live-verify run failed`
-issue once a scheduled `live-verify` run is green again, and any issue whose
-recovery run has not happened yet (the stale and pricing issues close on the
-next nightly run, so close them manually if you need to clear them sooner). A
-stale open issue otherwise suppresses new alerts of its class.
+The hourly `live-verify` workflow closes its own two: `benchmarks: live-verify run failed`
+once a run completes again, and `benchmarks: live site failed verification` once
+the served index and page pass. Close an issue by hand if you need it cleared
+before its recovery run (the stale and pricing issues close on the next nightly
+run). A stale open issue suppresses new alerts of its class.
 
 Closing the silent-hives issue by hand does not hold while any hive is still 14
 to 90 days silent, even if every owner confirmed a wind-down: the check cannot
