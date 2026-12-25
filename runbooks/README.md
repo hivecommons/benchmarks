@@ -18,3 +18,14 @@ issue that the hourly `live-verify` run opens, the
 run opens when the monitor itself breaks, and the
 `benchmarks: schema/pricing.json has drifted from hive pricing.go` issue that the
 nightly run opens when `schema/pricing.json` no longer matches hive's price table.
+
+## Claims test
+
+`scripts/test_runbook_pages_deploy_failed.py` (part of the scripts unit suite
+that CI runs) pins this runbook's checkable claims — the alert issue titles,
+which of them get repeat comments on an open issue and which stay silent, which
+workflows close them, the schedules, the served-site age threshold, the script
+paths — to `pages.yml`, `live-verify.yml` and the files they name. The runbook
+has repeatedly stated behaviour the workflows no longer had, and each instance
+was found by reading them side by side by hand. When you edit the runbook or
+the workflows it describes, extend that test in the same PR.
