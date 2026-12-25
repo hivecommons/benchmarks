@@ -60,8 +60,10 @@ Leaderboards by **model**, **agent harness** and **sandbox runtime**: merge rate
 first push, cost per merged PR, median hours to merge, 14-day revert rate, human interventions
 per record — each rate with n and a 95 % Wilson interval, and *insufficient data* below n = 10 (30 merged PRs for cost).
 Two kinds of work: *agent-authored PRs* (default) and *agent reviews*. Filters: org, task kind,
-harness, runtime, ACMM level, month. A "Contributing hives" table lists every hive hash with its
-record counts.
+harness, runtime, ACMM level, month. Only the four canonical task kinds are ranked
+([METHODOLOGY.md](METHODOLOGY.md) §1); records of other kinds are stored and counted — the stats
+row says how many are stored but not ranked — but never reach a leaderboard. A "Contributing hives"
+table lists every hive hash with its record counts.
 
 Full rules: [METHODOLOGY.md](METHODOLOGY.md).
 

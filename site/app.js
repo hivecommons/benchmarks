@@ -199,18 +199,22 @@
     history.replaceState(null, "", url);
   }
 
-  function renderStats(cells) {
+  function renderStats(cells, unrankedN) {
     const t = aggregate(cells, () => "all")[0] || emptyGroup("all");
     const hives = new Set(cells.map((c) => c.hive_id)).size;
     const models = new Set(cells.filter((c) => c.canonical).map((c) => `${c.vendor}/${c.canonical}`)).size;
-    $("#stats").innerHTML = [
+    const tiles = [
       [fmtInt(t.n), "records in view"], [hives, "hives"], [models, "models"],
       [t.opened ? fmtPct(t.merged / t.opened) : "—", `merged (${fmtInt(t.merged)}/${fmtInt(t.opened)} PRs)`],
       [t.ci_n ? fmtPct(t.ci_green / t.ci_n) : "—", `CI green first try (n=${fmtInt(t.ci_n)})`],
       [t.cost_n ? fmtUsd(t.cost_usd) : "—", `${EST} total cost (n=${fmtInt(t.cost_n)} with cost data)`],
       [t.costPerMerged != null ? fmtUsd(t.costPerMerged) : "—", `${EST} cost per merged PR (${fmtInt(t.cost_merged)} merged PRs)`],
       [t.n ? fmtPct((t.cost_basis_n.reported + t.cost_basis_n.tokens_x_pricing) / t.n) : "—", `records with PR-attributed cost; ${t.n ? fmtPct(t.cost_basis_n.fleet_model_median / t.n) : "—"} fleet-median imputed`],
-    ].map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+    ];
+    // Explain a thin table: records in the current selection that METHODOLOGY.md §1
+    // keeps stored but off the leaderboard.
+    if (unrankedN > 0) tiles.push([fmtInt(unrankedN), "records in this selection are stored but not ranked"]);
+    $("#stats").innerHTML = tiles.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
   }
 
   function renderCostBasis(cost) {
@@ -248,6 +252,17 @@
       (!f.acmm || c.acmm === f.acmm) &&
       (!f.since || c.month >= f.since));
   }
+
+  // ---- rankability (METHODOLOGY.md §1) ----------------------------------
+  // The leaderboard ranks only the four canonical task kinds, and issue-fix
+  // only with a size bucket (index cells carry task.size.bucket for issue-fix
+  // records; "" means absent). Records of other kinds — and bucketless
+  // issue-fix records — are stored (they stay in the index and the per-hive
+  // table) but never reach a leaderboard, whatever filters are active.
+  const RANKED_KINDS = ["issue-fix", "ci-repair", "pr-review", "dependency-update"];
+  const rankable = (c) => RANKED_KINDS.includes(c.kind) && (c.kind !== "issue-fix" || !!c.size);
+  const rankedView = (cells) => cells.filter(rankable);
+  const unrankedCount = (cells) => cells.reduce((a, c) => a + (rankable(c) ? 0 : c.n || 0), 0);
 
   // ---- shareable state (query string) -------------------------------------
   // Filters, sort, split, drill-down selection and compare pair live in the URL.
@@ -449,7 +464,7 @@
   // ---- main -------------------------------------------------------------
   // Under Node (site/app.test.js) expose the testable helpers instead of booting the page.
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter, keyCell, renderHives, renderCostBasis };
+    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter, rankable, rankedView, unrankedCount, keyCell, renderHives, renderCostBasis };
     return;
   }
   load().then((index) => {
@@ -473,9 +488,10 @@
     readUrl();
     $("#f-split").checked = splitFromState();
     const render = () => {
-      const view = applyFilter(cells, currentFilter());
+      const selection = applyFilter(cells, currentFilter());
+      const view = rankedView(selection);
       const models = modelGroups(view, $("#f-split").checked);
-      renderStats(view);
+      renderStats(view, unrankedCount(selection));
       renderCharts(models);
       renderTable("by-model", models, "model", "model");
       renderTable("by-harness", aggregate(view, (c) => c.harness), "harness", "harness");

@@ -116,6 +116,31 @@ test("applyFilter: synthetic, field and month filters", () => {
   assert.deepEqual(ids({ since: "2026-10", synthetic: true }), [2, 3]);   // inclusive lower bound
 });
 
+test("rankedView: only canonical kinds, and issue-fix only with a size bucket, reach the leaderboard", () => {
+  // The default leaderboard's rule (METHODOLOGY.md §1, #144): unknown and
+  // other non-canonical kinds are stored but never ranked, and an issue-fix
+  // record without task.size.bucket is not rankable either.
+  const cells = [
+    { id: 1, kind: "ci-repair", n: 12 },
+    { id: 2, kind: "pr-review", n: 8 },
+    { id: 3, kind: "dependency-update", n: 3 },
+    { id: 4, kind: "issue-fix", size: "m", n: 5 },
+    { id: 5, kind: "unknown", n: 14463 },
+    { id: 6, kind: "security-fix", n: 860 },
+    { id: 7, kind: "issue-fix", n: 7 },          // no size bucket
+    { id: 8, kind: "issue-fix", size: "", n: 9 }, // empty bucket counts as absent
+  ];
+  assert.deepEqual(app.rankedView(cells).map((c) => c.id), [1, 2, 3, 4]);
+  // Cells from an index built before #144 carry no size field at all: an
+  // issue-fix cell there must still not be ranked.
+  assert.equal(app.rankable({ kind: "issue-fix" }), false);
+  assert.equal(app.rankable({ kind: "issue-fix", size: "xs" }), true);
+  assert.equal(app.rankable({ kind: "triage" }), false);
+  // The count the page shows to explain a thin table: records, not cells.
+  assert.equal(app.unrankedCount(cells), 14463 + 860 + 7 + 9);
+  assert.equal(app.unrankedCount(cells.slice(0, 4)), 0);
+});
+
 test("index.html ships a CSP meta that forbids inline script", () => {
   const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "index.html"), "utf8");
   const m = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/);
