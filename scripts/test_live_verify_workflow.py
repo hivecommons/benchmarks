@@ -122,6 +122,21 @@ class LiveVerifyWorkflowTest(unittest.TestCase):
         self.assertIn("gh issue comment", "\n".join(alert),
                       "a repeat failure must comment on the open issue, not open a duplicate")
 
+    def test_recover_closes_alerts_only_after_passing_checks(self):
+        # An alert left open suppresses the next outage's issue.
+        recover = self.job("recover")
+        text = "\n".join(recover)
+        self.assertIn("needs: [verify, report]", recover)
+        cond = [l for l in recover if l.startswith("if:")]
+        self.assertIn("needs.verify.result == 'success'", cond[0])
+        self.assertIn("needs.report.result == 'skipped'", cond[0],
+                      "a healthy run skips report and must still recover")
+        for out in ("FETCH", "PAGE", "RECENT"):
+            self.assertIn('[ "$%s" = "success" ]' % out, text)
+        for title in ("live-verify run failed", "live site failed verification"):
+            self.assertIn('close_issue "benchmarks: %s"' % title, text)
+        self.assertEqual(self.job_permissions("recover"), ["permissions:", "issues: write"])
+
     def test_issue_titles_matched_via_jq_arg(self):
         # The title lives in one shell variable; jq must not hardcode a second copy.
         text = "\n".join(self.lines)

@@ -94,6 +94,36 @@ jobs:
             open_issue "benchmarks: no new fleet records in 24h" \
               "The newest fleet record in the live index is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
           fi
+  recover:
+    # Close what this workflow opened once it passes again. An alert left open
+    # suppresses the next one of the same title, so a later outage goes unseen.
+    if: always() && needs.verify.result == 'success' && (needs.report.result == 'success' || needs.report.result == 'skipped')
+    needs: [verify, report]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close alert issues on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FETCH: ${{ needs.verify.outputs.fetch }}
+          PAGE: ${{ needs.verify.outputs.page }}
+          RECENT: ${{ needs.verify.outputs.recent }}
+        run: |
+          close_issue() { # $1 title, $2 comment
+            for n in $(gh issue list --state open --search "\"$1\" in:title" --json number,title \
+              | jq -r --arg t "$1" '.[] | select(.title == $t) | .number'); do
+              gh issue close "$n" --comment "$2"
+            done
+          }
+          close_issue "benchmarks: live-verify run failed" \
+            "Recovered: live-verify runs again ($RUN_URL). Closing automatically."
+          if [ "$FETCH" = "success" ] && [ "$PAGE" = "success" ] && [ "$RECENT" = "success" ]; then
+            close_issue "benchmarks: live site failed verification" \
+              "Recovered: the served site passes verification ($RUN_URL). Closing automatically."
+          fi
   alert-on-failure:
     # The monitor's own failure path, mirroring pages.yml: a red scheduled run
     # (a failed verify step outside the continue-on-error checks, or a failed
