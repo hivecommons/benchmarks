@@ -204,7 +204,10 @@ issue. The site is up; only the cost figures use old rates.
 
 1. List the differences: `python3 scripts/check-pricing-drift.py`. It fetches
    the `pricing.go` named in the `source` field of `schema/pricing.json` and
-   prints each row that was added, removed or changed.
+   prints each row that was added, removed or changed. If it prints
+   `pricing drift check could not run` instead, the issue is not about rates:
+   the `source` file moved (HTTP 404 or 410) or its `modelPrices` table can no
+   longer be read. Fix `source`, or the parser in the script.
 2. Copy the changed rows from that `source` file into `schema/pricing.json`
    (keys are normalized model ids, see its `$comment`), and set `as_of` to the
    date of the hive change.
