@@ -58,7 +58,7 @@ Each hive's hash is shown to its owner in the dashboard (Settings → Benchmarks
 
 Leaderboards by **model**, **agent harness** and **sandbox runtime**: merge rate, CI green on
 first push, cost per merged PR, median hours to merge, 14-day revert rate, human interventions
-per record — each rate with n and a 95 % Wilson interval, and *insufficient data* below n = 10 (30 merged PRs for cost).
+per record, retries per record — each rate with n and a 95 % Wilson interval, and *insufficient data* below n = 10 (30 merged PRs for cost).
 Two kinds of work: *agent-authored PRs* (default) and *agent reviews*. Filters: org, task kind,
 harness, runtime, ACMM level, month. A "Contributing hives" table lists every hive hash with its
 record counts.
