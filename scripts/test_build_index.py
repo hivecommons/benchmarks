@@ -227,6 +227,23 @@ class MainTest(unittest.TestCase):
         self.assertEqual(c["canonical"], "claude-sonnet-5.5")
         self.assertEqual(c["vendor"], "anthropic")
 
+    def test_issue_fix_size_bucket_in_cell_grain(self):
+        # METHODOLOGY.md §1 (#144): the site ranks an issue-fix record only
+        # when it has a task.size.bucket, so the bucket is part of the
+        # issue-fix cell grain ("" when absent); other kinds fold size away so
+        # their cells never split on it.
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [
+                record("s", task={"kind": "issue-fix", "repo_consent": True, "size": {"bucket": "s"}}),
+                record("m", task={"kind": "issue-fix", "repo_consent": True, "size": {"bucket": "m"}}),
+                record("none", task={"kind": "issue-fix", "repo_consent": True}),
+                record("ci", task={"kind": "ci-repair", "repo_consent": True, "size": {"bucket": "l"}}),
+            ])
+            _, idx, _ = run_main(d)
+        self.assertEqual(idx["index_version"], "3")
+        self.assertEqual({(c["kind"], c["size"]): c["n"] for c in idx["cells"]},
+                         {("issue-fix", "s"): 1, ("issue-fix", "m"): 1, ("issue-fix", ""): 1, ("ci-repair", ""): 1})
+
     def test_month_fallback_and_acmm(self):
         with tempfile.TemporaryDirectory() as d:
             write(d, "x.json", [

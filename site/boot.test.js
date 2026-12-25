@@ -96,15 +96,33 @@ async function boot(search = "", { fail = false } = {}) {
 
 // What the default view (author role, synthetic excluded) holds, derived from
 // the index itself so the test stays true whatever the data does.
+// METHODOLOGY.md §1 (#144): the leaderboard ranks only the four canonical
+// task kinds — issue-fix, ci-repair, pr-review, dependency-update — and
+// issue-fix only with a size bucket (index cells carry task.size.bucket for
+// issue-fix records). Everything else is stored but not ranked, so this
+// mirrors the rule app.js applies and counts what it keeps out.
+const RANKED_KINDS = new Set(["issue-fix", "ci-repair", "pr-review", "dependency-update"]);
+const rankable = (c) => RANKED_KINDS.has(c.kind) && (c.kind !== "issue-fix" || c.size);
+
 function defaultView(idx) {
-  const models = new Map();
+  const label = (c) => `${c.vendor || "?"} / ${c.canonical === "auto" ? "runtime auto-select" : c.canonical}`;
+  const models = new Map();       // label -> {n, opened} over rankable cells
+  const authored = new Map();     // label -> n over every authored cell with a model
+  let unrankedN = 0;
   for (const c of idx.cells) {
-    if (c.synthetic || c.role !== "author" || !c.canonical) continue;
-    const k = `${c.vendor || "?"} / ${c.canonical === "auto" ? "runtime auto-select" : c.canonical}`;
-    const g = models.get(k) || { n: 0, opened: 0 };
-    g.n += c.n; g.opened += c.opened; models.set(k, g);
+    if (c.synthetic || c.role !== "author") continue;
+    if (!rankable(c)) unrankedN += c.n || 0;
+    if (!c.canonical) continue;
+    const a = authored.get(label(c)) || { n: 0 };
+    a.n += c.n; authored.set(label(c), a);
+    if (!rankable(c)) continue;
+    const g = models.get(label(c)) || { n: 0, opened: 0 };
+    g.n += c.n; g.opened += c.opened; models.set(label(c), g);
   }
-  return { models };
+  // Models whose authored records are all stored-but-not-ranked: none of
+  // them may reach the default leaderboard.
+  const unrankedOnly = [...authored.entries()].filter(([l]) => !models.has(l)).sort((a, b) => b[1].n - a[1].n);
+  return { models, unrankedOnly, unrankedN };
 }
 
 test("boot: the page renders from the index the pipeline builds", async () => {
@@ -120,11 +138,22 @@ test("boot: the page renders from the index the pipeline builds", async () => {
   }
 
   // The leaderboard row the visitor looks for: the biggest model by records.
-  const { models } = defaultView(idx);
+  const { models, unrankedOnly, unrankedN } = defaultView(idx);
   const top = [...models.entries()].sort((a, b) => b[1].n - a[1].n)[0];
   assert.ok(top, "the index has author cells with a model");
   assert.ok(el("by-model").innerHTML.includes(top[0]), `by-model is missing its biggest row (${top[0]})`);
   if (top[1].opened >= 10) assert.ok(el("charts").innerHTML.includes("<svg"), "charts rendered no SVG");
+
+  // #144: records METHODOLOGY.md §1 keeps stored but not ranked never reach
+  // the default leaderboard, and the page says how many there are so the
+  // thinner table is explained.
+  const ghost = unrankedOnly[0];
+  if (ghost) assert.ok(!el("by-model").innerHTML.includes(`${ghost[0]}</button>`),
+    `by-model ranked ${ghost[0]}, whose authored records are all stored but not ranked`);
+  if (unrankedN > 0) {
+    assert.ok(el("stats").innerHTML.includes("stored but not ranked"), "the stats strip does not say how many records are stored but not ranked");
+    assert.ok(el("stats").innerHTML.includes(unrankedN.toLocaleString()), "the stored-but-not-ranked count is wrong");
+  }
 
   // Filters were filled and the meta line carries the index's own numbers.
   assert.ok(el("f-harness").children.length > 0, "the harness filter has no options");
