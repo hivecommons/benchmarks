@@ -24,7 +24,9 @@
   with a 90% coverage floor over `scripts/`, see `.coveragerc`),
   `node --test site/*.test.js` (unit tests for the leaderboard statistics in `site/app.js`, plus a
   boot smoke test that drives the full page render in a stub DOM against an index built by
-  `scripts/build-index.py`; Node 18+ and python3, no other dependencies) and
+  `scripts/build-index.py`; in CI the same suite runs on Node 24 as
+  `node --test --experimental-test-coverage --test-coverage-include=site/app.js --test-coverage-lines=90 site/*.test.js`
+  with a 90% line-coverage floor over `site/app.js`; Node 18+ and python3, no other dependencies) and
   `scripts/check-no-temp-artifacts.sh` (fails if temp or scratch artifacts are committed).
 * `python3 scripts/check-freshness.py` (after `scripts/build-index.sh`) exits 1 when the newest
   real fleet record in `data/index.json` is more than 24 hours old (`--max-age-hours` to change),
@@ -33,7 +35,8 @@
   workflow runs the same script against the served `index.json` and opens an issue on failure.
 * Repo names appear only for public repos (owners can opt out with `benchmarks.repo_consent: false`).
   Methodology: [METHODOLOGY.md](METHODOLOGY.md).
-* Site PRs: keep `site/` dependency-free (no bundler, no framework). Run `node --test site/*.test.js`,
+* Site PRs: keep `site/` dependency-free (no bundler, no framework). Run `node --test site/*.test.js`
+  (CI also enforces a 90% line-coverage floor over `site/app.js`),
   then serve the repo root with any static server and open `site/index.html`.
 * Schema PRs: change `schema/result.schema.json`, update `data/README.md` and the sample records,
   and explain the hive-side field it maps to (see `docs/INVENTORY.md`).

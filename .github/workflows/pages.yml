@@ -36,8 +36,15 @@ jobs:
           python3 -m coverage run --rcfile=.coveragerc -m unittest discover -s scripts -p 'test_*.py'
           python3 -m coverage combine --rcfile=.coveragerc
           python3 -m coverage report --rcfile=.coveragerc --fail-under=90
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"   # pinned: the coverage flags below vary by Node version
       - name: Site unit tests
-        run: node --test site/*.test.js
+        # Line-coverage floor over site/app.js, just under today's 93%, so the
+        # leaderboard JavaScript cannot lose its tests without a red check
+        # (#142). The boot test runs app.js under an absolute filename, so the
+        # code it executes in its vm realm is counted too.
+        run: node --test --experimental-test-coverage --test-coverage-include=site/app.js --test-coverage-lines=90 site/*.test.js
       - name: Pricing drift check (alerts on nightly runs only)
         id: pricing
         continue-on-error: true
