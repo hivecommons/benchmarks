@@ -101,8 +101,8 @@ function defaultView(idx) {
   for (const c of idx.cells) {
     if (c.synthetic || c.role !== "author" || !c.canonical) continue;
     const k = `${c.vendor || "?"} / ${c.canonical === "auto" ? "runtime auto-select" : c.canonical}`;
-    const g = models.get(k) || { n: 0, opened: 0 };
-    g.n += c.n; g.opened += c.opened; models.set(k, g);
+    const g = models.get(k) || { n: 0, opened: 0, retries: 0 };
+    g.n += c.n; g.opened += c.opened; g.retries += c.retries || 0; models.set(k, g);
   }
   return { models };
 }
@@ -125,6 +125,12 @@ test("boot: the page renders from the index the pipeline builds", async () => {
   assert.ok(top, "the index has author cells with a model");
   assert.ok(el("by-model").innerHTML.includes(top[0]), `by-model is missing its biggest row (${top[0]})`);
   if (top[1].opened >= 10) assert.ok(el("charts").innerHTML.includes("<svg"), "charts rendered no SVG");
+
+  // #134: retries is a decided secondary metric (decision 2 in #3), so the
+  // leaderboard must show it, not only aggregate it.
+  assert.ok(el("by-model").innerHTML.includes(">retries / rec</th>"), "by-model has no retries column");
+  assert.ok(el("by-model").innerHTML.includes(`<td class="num">${(top[1].retries / top[1].n).toFixed(2)}</td>`),
+    "the biggest model's retries per record is not shown");
 
   // Filters were filled and the meta line carries the index's own numbers.
   assert.ok(el("f-harness").children.length > 0, "the harness filter has no options");

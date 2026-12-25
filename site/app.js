@@ -128,6 +128,7 @@
     { id: "wall", label: "median h to merge", num: true, sort: (a, b) => (a.medianWallH || Infinity) - (b.medianWallH || Infinity), cell: (g) => numCell(g.medianWallH, (x) => x < 10 ? x.toFixed(1) : x.toFixed(0)) },
     { id: "revert", label: "reverted ≤14d", num: true, sort: (a, b) => (a.revertRate?.rate ?? 2) - (b.revertRate?.rate ?? 2), cell: (g) => rateCell(g.revertRate) },
     { id: "hi", label: "human interventions / rec", num: true, sort: (a, b) => a.interventions / a.n - b.interventions / b.n, cell: (g) => `<td class="num">${(g.interventions / g.n).toFixed(2)}</td>` },
+    { id: "retries", label: "retries / rec", num: true, sort: (a, b) => a.retries / a.n - b.retries / b.n, cell: (g) => `<td class="num">${(g.retries / g.n).toFixed(2)}</td>` },
   ];
 
   // "reported as" tooltip: every raw id the harnesses reported for this group, with counts.

@@ -47,9 +47,9 @@ test("aggregate: sums mixed cells per key and derives rates", () => {
   const cells = [
     { harness: "claude", model: "claude-sonnet-5-5", provider: "anthropic", n: 6, opened: 6, merged: 4, ci_n: 5, ci_green: 3,
       cost_n: 6, cost_usd: 12, cost_merged: 4, cost_merged_usd: 8,
-      cost_basis_n: { tokens_x_pricing: 4, fleet_model_median: 2 }, interventions: 1, wall: [1, 2, 1] },
+      cost_basis_n: { tokens_x_pricing: 4, fleet_model_median: 2 }, interventions: 1, retries: 3, wall: [1, 2, 1] },
     // Sparse cell: missing counters, cost basis and histogram count as zero.
-    { harness: "claude", n: 4, opened: 4, merged: 1 },
+    { harness: "claude", n: 4, opened: 4, merged: 1, retries: 1 },
     { harness: "codex", n: 2, opened: 0 },
     { harness: "", n: 99 },   // falsy key: dropped
   ];
@@ -70,6 +70,11 @@ test("aggregate: sums mixed cells per key and derives rates", () => {
   assert.deepEqual(claude.wall, [1, 2, 1]);
   assert.equal(claude.medianWallH, 2.5);
   assert.deepEqual([...claude.variants], [["anthropic / claude-sonnet-5-5 · Claude Code", 6]]);
+
+  // #134: retries (a secondary metric, decision 2 in #3) is summed like
+  // interventions so the leaderboard can show it per record.
+  assert.equal(claude.retries, 4);
+  assert.equal(codex.retries, 0);
 
   // No opened PRs, no cost, no CI data: no rate rather than 0 %.
   assert.equal(codex.mergeRate, null);
