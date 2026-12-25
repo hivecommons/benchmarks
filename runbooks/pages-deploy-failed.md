@@ -268,11 +268,12 @@ linking the recovering run:
   where a consent-opted-out hive that is not in contact with the hub ends up,
   because it publishes no org or repo name its owner could be addressed by.
 
-While one of these issues is open, a repeat failure comments its run URL on the
-existing issue instead of opening a duplicate, so check the comments for a
-second, different outage. The silent-hives issue is the exception: it gets no
-repeat comments, so read the newest nightly run's `Per-hive freshness` step for
-the current list.
+While one of the `pages` workflow's alert issues or `benchmarks: live-verify
+run failed` is open, a repeat failure comments its run URL on the existing
+issue instead of opening a duplicate, so check the comments for a second,
+different outage. Two cases get no repeat comments: the silent-hives issue
+(read the newest nightly run's `Per-hive freshness` step) and the issues
+`live-verify` opens for the served site (read the newest `live-verify` run).
 
 The hourly `live-verify` workflow closes its own two: `benchmarks: live-verify run failed`
 once a run completes again, and `benchmarks: live site failed verification` once

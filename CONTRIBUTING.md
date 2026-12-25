@@ -42,4 +42,10 @@
   and explain the hive-side field it maps to (see `docs/INVENTORY.md`).
 * If the `pages` workflow is red on `main` or the site stops updating, follow
   [runbooks/pages-deploy-failed.md](runbooks/pages-deploy-failed.md).
+* Runbook PRs: the runbook's checkable claims (alert issue titles, repeat-comment
+  behaviour, schedules, script paths) are pinned by
+  `scripts/test_runbook_pages_deploy_failed.py` in the unit suite above. Changing
+  `runbooks/pages-deploy-failed.md` or the `pages`/`live-verify` workflows it
+  describes? Extend that test in the same PR, so the runbook cannot drift from
+  the code (see [Claims test](runbooks/README.md#claims-test)).
 * Be kind; CNCF Code of Conduct applies.

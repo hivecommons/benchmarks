@@ -1,0 +1,205 @@
+import os
+import re
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNBOOK = os.path.join(REPO, "runbooks", "pages-deploy-failed.md")
+RUNBOOKS_README = os.path.join(REPO, "runbooks", "README.md")
+PAGES = os.path.join(REPO, ".github", "workflows", "pages.yml")
+LIVE_VERIFY = os.path.join(REPO, ".github", "workflows", "live-verify.yml")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def block(lines, start, header):
+    """Return the lines nested under the first line at or after `start` equal to `header` (stripped)."""
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if line.strip() == header and not line.lstrip().startswith("#"):
+            base = indent(line)
+            body = []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and indent(nxt) <= base:
+                    break
+                body.append(nxt.split("#", 1)[0].strip())
+            return i, [b for b in body if b]
+    return -1, None
+
+
+def job_body(lines, name):
+    jobs_idx, _ = block(lines, 0, "jobs:")
+    _, body = block(lines, jobs_idx, name + ":")
+    return body
+
+
+def job_names(lines):
+    jobs_idx, _ = block(lines, 0, "jobs:")
+    return [l.strip()[:-1] for l in lines[jobs_idx + 1:]
+            if l.strip() and indent(l) == 2 and l.strip().endswith(":")]
+
+
+def alert_titles(lines):
+    """Issue titles a workflow opens or looks up by exact title."""
+    text = "\n".join(lines)
+    titles = set(re.findall(r'title="([^"]+)"', text))
+    titles |= set(re.findall(r'open_issue "([^"]+)"', text))
+    return titles
+
+
+class RunbookPagesDeployFailedTest(unittest.TestCase):
+    """The runbook's checkable claims are pinned to the workflows it describes.
+
+    Every drift in this runbook so far was found by reading it against the
+    workflow by hand. These tests fail the build instead: change the workflows
+    or the runbook, and this file must be updated in the same PR.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.runbook = read(RUNBOOK)
+        cls.pages_lines = read(PAGES).splitlines()
+        cls.live_lines = read(LIVE_VERIFY).splitlines()
+        cls.detect = cls.runbook.split("## Detect", 1)[1].split("\n## ", 1)[0]
+        cls.after = cls.runbook.split("## After the incident", 1)[1].split("\n## ", 1)[0]
+
+    def detect_bullets(self):
+        """(title, bullet text) for each issue the Detect section says can open."""
+        out = []
+        for m in re.finditer(r"^- `([^`]+)`:", self.detect, re.M):
+            rest = self.detect[m.end():]
+            out.append((m.group(1), rest.split("\n- ", 1)[0]))
+        return out
+
+    def step_body(self, build, step_name):
+        i = build.index("- name: " + step_name)
+        rest = build[i + 1:]
+        end = next((j for j, l in enumerate(rest) if l.startswith("- ")), len(rest))
+        return rest[:end]
+
+    def test_detect_lists_exactly_the_issues_the_workflows_open(self):
+        # Two-way parity: a new alert title without a Detect bullet is an alert
+        # on-call cannot triage; a Detect bullet without a workflow is fiction.
+        opened = alert_titles(self.pages_lines) | alert_titles(self.live_lines)
+        self.assertEqual(set(t for t, _ in self.detect_bullets()), opened)
+        self.assertIn("Six issues can open on their own", self.detect)
+        self.assertEqual(len(opened), 6)
+
+    def test_repeat_comment_behavior_of_every_alert_job(self):
+        # The After-the-incident paragraph tells on-call to check an open issue's
+        # comments for a second outage. Which jobs actually comment on a repeat
+        # failure is workflow structure, not prose: pin it per job.
+        for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift"):
+            self.assertIn("gh issue comment", "\n".join(job_body(self.pages_lines, name)), name)
+        self.assertNotIn("gh issue comment",
+                         "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
+        self.assertIn("gh issue comment", "\n".join(job_body(self.live_lines, "alert-on-failure")))
+        self.assertNotIn("gh issue comment", "\n".join(job_body(self.live_lines, "report")),
+                         "open_issue must stay silent on an already-open issue")
+
+    def test_after_the_incident_states_the_repeat_comment_exceptions(self):
+        # The paragraph must name both no-repeat-comment cases: the silent-hives
+        # issue and the issues live-verify opens for the served site (open_issue
+        # no-ops when its issue is already open), while live-verify run failed
+        # does comment (its alert-on-failure has the comment branch above).
+        para = next(p for p in self.after.split("\n\n")
+                    if "repeat failure comments its run URL" in p)
+        flat = " ".join(para.split())
+        self.assertIn(
+            "or `benchmarks: live-verify run failed` is open, a repeat failure comments its run URL",
+            flat)
+        self.assertIn("Two cases get no repeat comments: the silent-hives issue", flat)
+        self.assertIn("and the issues `live-verify` opens for the served site", flat)
+        # The step the paragraph sends on-call to read must exist in pages.yml.
+        self.assertIn("`Per-hive freshness`", flat)
+        self.assertIn("- name: Per-hive freshness", "\n".join(self.pages_lines))
+
+    def test_closes_list_matches_the_recover_jobs(self):
+        # "The `pages` workflow closes four of the alert issues": the four titles
+        # the runbook lists must be exactly the titles the recover-* jobs close.
+        closes = re.findall(r"^- `([^`]+)` closes", self.after, re.M)
+        recovered = set()
+        for name in job_names(self.pages_lines):
+            if name.startswith("recover"):
+                recovered |= set(re.findall(r'title="([^"]+)"',
+                                            "\n".join(job_body(self.pages_lines, name) or [])))
+        self.assertEqual(set(closes), recovered)
+        self.assertEqual(len(closes), 4)
+
+    def test_live_verify_closes_its_own_two(self):
+        closed = set(re.findall(r'close_issue "([^"]+)"', "\n".join(self.live_lines)))
+        self.assertEqual(closed, {"benchmarks: live-verify run failed",
+                                  "benchmarks: live site failed verification"})
+        for title in closed:
+            self.assertIn("`%s`" % title, self.after, title)
+
+    def test_schedules_are_hourly_and_nightly(self):
+        # The runbook calls live-verify "hourly" and the pages rebuild "nightly".
+        lv = re.findall(r"cron: '([^']+)'", "\n".join(self.live_lines))
+        self.assertEqual(len(lv), 1)
+        self.assertRegex(lv[0], r"^\d+ \* \* \* \*$")
+        pg = re.findall(r"cron: '([^']+)'", "\n".join(self.pages_lines))
+        self.assertEqual(len(pg), 1)
+        self.assertRegex(pg[0], r"^\d+ \d+ \* \* \*$")
+        self.assertIn("hourly `live-verify`", self.runbook)
+        self.assertIn("nightly scheduled run", self.runbook)
+
+    def test_manual_redeploy_command_needs_workflow_dispatch(self):
+        # The Mitigate section's `gh workflow run pages` fails without a
+        # workflow_dispatch trigger on the pages workflow.
+        self.assertIn("gh workflow run pages --repo hivecommons/benchmarks --ref main",
+                      self.runbook)
+        self.assertIn("workflow_dispatch:", "\n".join(self.pages_lines))
+
+    def test_push_runs_never_check_freshness(self):
+        # Detect promises it; the freshness steps must really be schedule-only.
+        self.assertIn("push runs never check freshness", self.detect)
+        build = job_body(self.pages_lines, "build")
+        for step in ("Fleet records freshness", "Per-hive freshness"):
+            self.assertIn("if: github.event_name == 'schedule'",
+                          "\n".join(self.step_body(build, step)), step)
+        # Manual and pull request runs open no issue either: the failure alert
+        # runs on schedule or main pushes only.
+        cond = [l for l in job_body(self.pages_lines, "alert-on-failure") if l.startswith("if:")]
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("github.event_name == 'push'", cond[0])
+
+    def test_served_site_age_threshold_matches_the_workflow(self):
+        # Detect says the served index is flagged "older than 26h"; the workflow
+        # computes that from its own constant, so they must move together.
+        m = re.search(r"-gt \$\(\((\d+) \* 3600\)\)", "\n".join(self.live_lines))
+        self.assertIsNotNone(m)
+        bullet = dict(self.detect_bullets())["benchmarks: live site failed verification"]
+        self.assertIn("older than %sh" % m.group(1), bullet)
+
+    def test_detect_names_jobs_that_really_open_the_issue(self):
+        # A Detect bullet that names a workflow job must name one in a workflow
+        # that can open that issue, so a renamed job cannot survive in the runbook.
+        for title, bullet in self.detect_bullets():
+            for jid in re.findall(r"`(alert-on-[a-z-]+|report)`", bullet):
+                creators = [lines for lines in (self.pages_lines, self.live_lines)
+                            if title in alert_titles(lines)]
+                self.assertTrue(creators, title)
+                self.assertTrue(any(jid in job_names(lines) for lines in creators),
+                                "%s names %s, which no opening workflow has" % (title, jid))
+
+    def test_runbook_script_paths_exist(self):
+        # Triage and Mitigate send on-call to run these; a moved script must not
+        # stay in the runbook.
+        for path in set(re.findall(r"`(scripts/[\w./-]+)`", self.runbook)):
+            self.assertTrue(os.path.isfile(os.path.join(REPO, path)), path)
+
+    def test_runbooks_readme_names_every_alert_issue(self):
+        readme = read(RUNBOOKS_README)
+        for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):
+            self.assertIn(title, readme, title)
+
+
+if __name__ == "__main__":
+    unittest.main()
