@@ -127,6 +127,18 @@ class LiveVerifyWorkflowTest(unittest.TestCase):
         text = "\n".join(self.lines)
         self.assertNotRegex(text, r"select\(\.title == \"")
 
+    def test_runbook_covers_stale_alert_during_failed_deploys(self):
+        # The stale step reads the served index, so red deploys trip it too and
+        # on-call must not be sent to the publisher on the issue body alone.
+        with open(os.path.join(os.path.dirname(os.path.dirname(WORKFLOW)), "..",
+                               "runbooks", "pages-deploy-failed.md"), encoding="utf-8") as fh:
+            detect = fh.read().split("## Detect", 1)[1]
+        bullet = detect.split("- `benchmarks: no new fleet records in 24h`", 1)[1].split("\n- ", 1)[0]
+        self.assertIn("run: python3 scripts/check-freshness.py live-index.json", self.job("verify"))
+        for needed in ("failing deploys raise this issue too", "`pages: build or deploy failed`",
+                       "[Triage](#triage)"):
+            self.assertIn(needed, " ".join(bullet.split()))
+
 
 if __name__ == "__main__":
     unittest.main()
