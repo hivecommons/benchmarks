@@ -151,7 +151,7 @@ because that commit usually holds the cause.
 | `Build and validate index`, lines `<id>: <path>: <message>` | A record does not match `schema/result.schema.json`, e.g. a new field or value from a newer hive exporter. | Find the file: `grep -rl '<id>' data/`. Check whether the schema or the publisher is wrong. |
 | `Build and validate index`, `duplicate record ids:` or `duplicate ids:` | The same record id appears twice and the collapse rule in `data/README.md` (same id and same hive: latest `published_at` wins) does not cover it, e.g. two different `source.hive_id` values or no `hive_id`. | `grep -rl '<id>' data/` and compare `source.hive_id` and `published_at` in each copy. |
 | `Build and validate index`, a `jq` parse error | A file under `data/` is not valid JSON. | Run `jq empty` on each file changed since the last green commit: `git diff --name-only <last-green>..main -- data`. |
-| `Unit tests` or `Site unit tests` | A code change broke a test, or dropped `scripts/` below the 90% coverage floor (the step log names the missing lines). Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
+| `Unit tests` or `Site unit tests` | A code change broke a test, or dropped `scripts/` below the 90% coverage floor or `site/app.js` below the 90% line-coverage floor (the step log names the missing lines). Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
 | `Guard against temp artifacts` | A build step left an untracked file in the tree. | The step prints the paths. |
 | `Pricing drift check` (`::warning::` lines; the step never fails the run) | hive changed `pkg/tokens/pricing.go` and `schema/pricing.json` was not synced. On nightly runs this opens the pricing-drift issue. | `python3 scripts/check-pricing-drift.py` lists the changed rows. Go to [Sync the price table](#sync-the-price-table). |
 | `deploy` (with `build` green) | GitHub Pages or Actions side, or the `github-pages` environment settings. | Check <https://www.githubstatus.com/>, then re-run the job. |
@@ -163,7 +163,7 @@ pip install jsonschema "coverage>=7.10"
 python3 -m coverage run --rcfile=.coveragerc -m unittest discover -s scripts -p 'test_*.py'
 python3 -m coverage combine --rcfile=.coveragerc
 python3 -m coverage report --rcfile=.coveragerc --fail-under=90
-node --test site/*.test.js
+node --test --experimental-test-coverage --test-coverage-include=site/app.js --test-coverage-lines=90 site/*.test.js
 scripts/build-index.sh
 scripts/check-no-temp-artifacts.sh
 ```

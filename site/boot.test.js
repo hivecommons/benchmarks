@@ -86,7 +86,10 @@ async function boot(search = "", { fail = false } = {}) {
     URL, URLSearchParams,
   };
   document.getElementById("f-role").value = "author";   // index.html's default selection
-  vm.runInNewContext(APP, sandbox, { filename: "app.js" });
+  // Absolute filename, so the code run in the vm realm resolves to the real
+  // site/app.js and Node's test coverage counts it (a bare "app.js" is
+  // reported as a separate file and left out of the floor in CI, #142).
+  vm.runInNewContext(APP, sandbox, { filename: path.join(__dirname, "app.js") });
   await new Promise((r) => setImmediate(r));
   return { el: (id) => document.getElementById(id), errors };
 }
