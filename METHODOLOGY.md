@@ -22,6 +22,12 @@ The leaderboard covers four task kinds:
 * The schema still accepts the wider enum; a missing `size.bucket` on an `issue-fix` record keeps
   the record in the data set but excludes it from the leaderboard until it is supplied.
 
+**Status — not applied yet.** The leaderboard does not yet enforce this rule: the hive exporter
+does not classify most author records (their `task.kind` is exported as `unknown`), so until it
+does, every stored kind is ranked, including `unknown` and `security-fix`. The list above is the
+agreed rule, not a description of today's page; the filter is applied once the exporter
+classifies author records (#144).
+
 ## 2. Metrics
 
 **Primary**
