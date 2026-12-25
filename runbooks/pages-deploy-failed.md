@@ -20,8 +20,13 @@ Six issues can open on their own. Each links the run that opened it:
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
 - `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or the hourly
-  `live-verify` run found the newest real fleet record more than 24 hours old. The
-  site still deployed. This is the `latest_published_at` old case below.
+  `live-verify` run found the newest real fleet record more than 24 hours old.
+  The hourly run reads the served index, so failing deploys raise this issue too,
+  even though its body says the hub stopped publishing. If
+  `pages: build or deploy failed` or `benchmarks: live site failed verification`
+  is also open, or `source_commit` in the check below is behind `main` with an old
+  `generated_at`, go to [Triage](#triage). Otherwise this is the
+  `latest_published_at` old case below.
 - `benchmarks: a hive has not published in 14d`: the nightly scheduled run
   found at least one real hive whose own newest record is 14 to 90 days old,
   while the fleet as a whole may still be fresh (`alert-on-silent-hives`). The
