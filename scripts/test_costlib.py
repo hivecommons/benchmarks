@@ -37,6 +37,8 @@ class PinnedPriceTableTest(unittest.TestCase):
             ("deepseek-chat", (0.32, 0.89, 0.07, 0.32)),
             ("gpt-5.6-sol", (5.5, 33.0, 0.55, 6.875)),
             ("gpt-oss-120b-medium", (0.09, 0.36, 0.075, 0.09)),
+            ("claude-opus-5.6", (4.0, 20.0, 0.2, 5.0)),
+            ("claude-sonnet-5.6", (2.0, 10.0, 0.1, 2.5)),
         ):
             with self.subTest(model=model):
                 row, exact = p.price(model)
