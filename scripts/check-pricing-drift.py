@@ -5,8 +5,10 @@ Fetches pricing.go from the `source` URL in schema/pricing.json (blob URLs are
 rewritten to raw), extracts the modelPrices rows and reports model keys and
 rates that differ. Warn-only by default (exit 0, GitHub ::warning:: lines);
 pass --fail to exit 1 on drift. Network errors are warnings unless --fail.
---fail-on-drift exits 1 on drift only, so a scheduled alert does not fire on a
-transient fetch failure.
+--fail-on-drift exits 1 on drift, so a scheduled alert does not fire on a
+transient fetch failure. It also exits 1 when the check can never succeed as
+configured (source gone, price table unreadable): exit 0 there would disable the
+alert without anyone noticing.
 
 Usage: check-pricing-drift.py [--fail | --fail-on-drift] [--go-file PATH] [--pricing PATH]
 
@@ -17,6 +19,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -86,7 +89,7 @@ def main(argv=None):
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--fail", action="store_true", help="exit 1 on drift or fetch failure")
     mode.add_argument("--fail-on-drift", action="store_true",
-                      help="exit 1 on drift; fetch failures stay warnings")
+                      help="exit 1 on drift or an unrunnable check; transient fetch failures stay warnings")
     ap.add_argument("--go-file", help="read pricing.go from this path instead of fetching")
     ap.add_argument("--pricing", default=PRICING_PATH)
     args = ap.parse_args(argv)
@@ -102,7 +105,10 @@ def main(argv=None):
         msgs = compare(parse_go_prices(src), table["models"])
     except (OSError, ValueError) as e:
         print("::warning::pricing drift check could not run: %s" % e)
-        return 1 if args.fail else 0
+        # 404/410 or unparseable source need a human; anything else may pass tomorrow.
+        permanent = isinstance(e, ValueError) or (
+            isinstance(e, urllib.error.HTTPError) and e.code in (404, 410))
+        return 1 if args.fail or (args.fail_on_drift and permanent) else 0
     if not msgs:
         print("pricing.json matches pricing.go (%d models)" % len(table["models"]))
         return 0

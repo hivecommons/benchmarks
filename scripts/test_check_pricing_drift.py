@@ -5,6 +5,8 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 _spec = importlib.util.spec_from_file_location(
     "check_pricing_drift", os.path.join(os.path.dirname(__file__), "check-pricing-drift.py"))
@@ -100,6 +102,25 @@ class MainTest(unittest.TestCase):
         missing = os.path.join(os.path.dirname(self.go), "absent.go")
         self.assertEqual(self.run_main(go, "drift", go_file=missing), 0)
         self.assertEqual(self.run_main(go, True, go_file=missing), 1)
+
+    def test_fail_on_drift_fails_when_check_can_never_run(self):
+        # A moved source file or renamed table will not heal by itself; exit 0
+        # would leave the nightly alert off for good and close an open issue.
+        empty = os.path.join(os.path.dirname(self.go), "empty.go")
+        with open(empty, "w") as f:
+            f.write("package tokens\n")
+        go = cpd.parse_go_prices(GO)
+        self.assertEqual(self.run_main(go, "drift", go_file=empty), 1)
+        self.assertEqual(self.run_main(go, False, go_file=empty), 0)
+
+    def test_fail_on_drift_by_http_status(self):
+        with open(self.pj, "w") as f:
+            json.dump({"source": "https://github.com/o/r/blob/v1/p.go", "models": {}}, f)
+        for code, want in ((404, 1), (410, 1), (429, 0), (503, 0)):
+            err = urllib.error.HTTPError("u", code, "x", {}, None)
+            with self.subTest(code=code), mock.patch.object(cpd, "fetch", side_effect=err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cpd.main(["--fail-on-drift", "--pricing", self.pj]), want)
 
 
 if __name__ == "__main__":
