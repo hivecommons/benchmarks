@@ -28,8 +28,9 @@ Six issues can open on their own. Each links the run that opened it:
   `generated_at`, go to [Triage](#triage). Otherwise this is the
   `latest_published_at` old case below.
 - `benchmarks: a hive has not published in 14d`: the nightly scheduled run
-  found at least one real hive whose own newest record is 14 to 90 days old,
-  while the fleet as a whole may still be fresh (`alert-on-silent-hives`). The
+  found at least one real hive whose own newest record is more than 14 days
+  old and that has been out of contact (no record, no check-in with the hub)
+  for no more than 30 days, while the fleet as a whole may still be fresh (`alert-on-silent-hives`). The
   run's `Per-hive freshness` step lists the hive ids and ages. This is the
   one hive silent case below.
 - `benchmarks: live site failed verification`: the hourly `live-verify` workflow
@@ -80,14 +81,22 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   --hub-status /tmp/hub-status.json`, after saving the hub's status there
   as the nightly run does (`curl -fsSL
   https://hive.hivecommons.dev/api/hub/benchmarks > /tmp/hub-status.json`)
-  (exits 1 when a hive is 14 to 90 days silent; hives past 90 days are listed
-  as dormant and do not fail, so a wound-down hive alerts once, not forever).
+  (exits 1 when a hive is silent: its newest record is more than 14 days old
+  and it has been out of contact, with no record and no check-in with the
+  hub, for no more than 30 days. A hive out of contact for more than 30 days
+  is listed as dormant and does not fail: the alert covers the window in
+  which a broken export can still be told from a wind-down, and stops once
+  there is nothing left to act on. `--dormant-days` changes the 30 days; the
+  default is `DEFAULT_DORMANT_DAYS` in the script. A dormant hive that
+  publishes or checks in again is fresh or idle again on the next run).
   Silent does not mean stopped. A hive publishes a record only when an agent
   opened or reviewed a PR, so a hive that is running but advisory-only,
   paused or out of model quota also goes quiet. With the hub's status a hive
   that contacted the hub within the same 14 days (`last_contact`) is
-  listed as idle instead — including past the 90-day dormancy threshold:
-  contact, not record age, ends the alert. `last_contact` arrived with
+  listed as idle instead, however old its newest record is: contact, not
+  record age, ends the alert. An older `last_contact` does not make a hive
+  idle, but the 30-day dormancy clock runs from it when it is newer than the
+  hive's newest record. `last_contact` arrived with
   hivecommons/hive#26659 (merged 2026-12-24): a spoke with nothing new to
   publish still checks in with the hub, and only a spoke running a build
   with that change sends one, so a healthy hive on an older build is
@@ -253,9 +262,9 @@ linking the recovering run:
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
   a nightly scheduled run finds no drift.
 - `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
-  run finds no hive 14 to 90 days silent: each one is publishing again, idle
-  but in contact with the hub, or aged past the 90-day dormancy threshold
-  (`--dormant-days`). Dormancy is the check's own wind-down determination, and
+  run finds no silent hive: each one is publishing again, idle but in contact
+  with the hub, or dormant after more than 30 days with no record and no
+  check-in (`--dormant-days`). Dormancy is the check's own wind-down determination, and
   where a consent-opted-out hive that is not in contact with the hub ends up,
   because it publishes no org or repo name its owner could be addressed by.
 
@@ -271,8 +280,8 @@ the served index and page pass. Close an issue by hand if you need it cleared
 before its recovery run (the stale and pricing issues close on the next nightly
 run). A stale open issue suppresses new alerts of its class.
 
-Closing the silent-hives issue by hand does not hold while any hive is still 14
-to 90 days silent, even if every owner confirmed a wind-down: the check cannot
+Closing the silent-hives issue by hand does not hold while any hive is still
+silent, even if every owner confirmed a wind-down: the check cannot
 see that confirmation, so the next nightly run opens a new issue. Record the
 confirmation on the open issue and let the workflow close it.
 

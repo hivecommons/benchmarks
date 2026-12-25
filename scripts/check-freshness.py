@@ -11,24 +11,32 @@ publishing has stopped, not that the fleet was quiet.
 With --per-hive it checks each real hive in index.hives[] instead, which the
 fleet-wide check cannot see: one hive (spoke) stops publishing while the
 others keep the aggregate fresh. A hive is "silent" when its own newest
-record is older than --max-silent-days (default 14) but no older than
---dormant-days (default 90). Silent hives exit 1. Hives past --dormant-days
-are listed as dormant but do not fail: by then the hive has wound down, or
-an earlier alert already reported it, and alerting on it every night would
-only bury a newly silent hive. A hive that opts out (benchmarks.publish:
-false) stops publishing and becomes silent too, which is the point: only a
-human can tell a wind-down from a broken export.
+record is older than --max-silent-days (default 14) and it has been out of
+contact (no record and no check-in with the hub, see below) for no longer
+than --dormant-days (default 30). Silent hives exit 1. Hives out of contact
+past --dormant-days are listed as dormant but do not fail: the alert already
+reported the hive while it was newly quiet, which is when a broken export can
+still be told from a wind-down, and after that long with no record and no
+check-in nobody can act on it, least of all for a hive that publishes no
+org or repo name its owner could be reached by. Alerting on it every night
+would only bury a newly silent hive. A dormant hive that publishes or checks
+in again is fresh or idle again at once. A hive that opts out
+(benchmarks.publish: false) stops publishing and becomes silent too, which
+is the point: only a human can tell a wind-down from a broken export.
 
 An old newest record does not by itself mean a hive stopped: a hive that is
 running but opened and reviewed no new PR has nothing to publish. With
 --hub-status (a saved copy of the hub's GET /api/hub/benchmarks) a hive that
 contacted the hub within --max-silent-days (last_contact) is listed as idle
-and does not fail. last_contact arrived with hivecommons/hive#26659 (merged
+and does not fail. An older last_contact does not make a hive idle, but it
+is still contact: the --dormant-days clock runs from the newer of the hive's
+newest record and its last_contact. last_contact arrived with hivecommons/hive#26659 (merged
 2026-12-24): a spoke with nothing new to publish still checks in with the
 hub, and only a spoke running a build with that change sends one, so a
 healthy hive on an older build stays silent until it upgrades. Without the
 file, or while the hub or a hive is too old to report last_contact, the hive
-stays silent too: unknown is never read as healthy.
+is never idle: unknown is never read as healthy, and its clock runs from its
+newest record alone.
 
 Usage: check-freshness.py [--max-age-hours N] [index.json]
        check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
@@ -43,6 +51,14 @@ import argparse
 import datetime as dt
 import json
 import sys
+
+SECONDS_PER_DAY = 86400
+# A hive whose newest record is older than this is quiet: idle when it is in
+# contact with the hub, silent (alerting) when it is not.
+DEFAULT_MAX_SILENT_DAYS = 14.0
+# A quiet hive out of contact (no record, no check-in) for longer than this is
+# dormant and no longer alerts. Override with --dormant-days.
+DEFAULT_DORMANT_DAYS = 30.0
 
 
 def parse_ts(s):
@@ -72,17 +88,18 @@ def load_contacts(path):
     return contacts if isinstance(contacts, dict) else {}
 
 
-def in_contact(day, max_silent_d, now):
-    """True when a last_contact date is valid and no older than max_silent_d.
+def contact_age_days(day, now):
+    """Return the age in days of a last_contact date, or None when it is not contact.
 
-    A future date (skewed clock, corrupt value) is not contact either.
+    A missing or malformed date is not contact, and neither is a future one
+    (skewed clock, corrupt value).
     """
     try:
         seen = dt.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
     except (TypeError, ValueError):
-        return False
-    age_d = (now - seen).total_seconds() / 86400
-    return 0 <= age_d <= max_silent_d
+        return None
+    age_d = (now - seen).total_seconds() / SECONDS_PER_DAY
+    return age_d if age_d >= 0 else None
 
 
 def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
@@ -94,7 +111,7 @@ def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
             continue
         hid, latest = h.get("hive_id") or "(none)", h.get("latest_published_at")
         try:
-            age_d = (now - parse_ts(latest)).total_seconds() / 86400
+            age_d = (now - parse_ts(latest)).total_seconds() / SECONDS_PER_DAY
         except (TypeError, ValueError):
             # build-index.py always sets it; a missing value is a builder bug, so alert
             silent.append(f"  {hid} latest_published_at={latest!r} is not a UTC timestamp")
@@ -105,18 +122,23 @@ def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
             shown = ", ".join(repos[:3])
             more = f" (+{len(repos) - 3} more)" if len(repos) > 3 else ""
             line += f" repos={shown}{more}"
+        contact_d = contact_age_days(contacts.get(hid), now)
+        if contact_d is not None:
+            line += f" last_contact={contacts[hid]}"
+        # out of contact since the newer of the newest record and the last check-in
+        quiet_d = age_d if contact_d is None else min(age_d, contact_d)
         if age_d <= max_silent_d:
             fresh += 1
-        elif in_contact(contacts.get(hid), max_silent_d, now):
-            idle.append(f"{line} last_contact={contacts[hid]}")
-        elif age_d <= dormant_d:
+        elif contact_d is not None and contact_d <= max_silent_d:
+            idle.append(line)
+        elif quiet_d <= dormant_d:
             silent.append(line)
         else:
             dormant.append(line)
     total = fresh + len(silent) + len(idle) + len(dormant)
     status = "silent" if silent else "fresh"
     head = (f"{status}: {len(silent)} of {total} hives have not published in {max_silent_d:g}d "
-            f"(dormant, not alerted: {len(dormant)} past {dormant_d:g}d; "
+            f"(dormant, not alerted: {len(dormant)} out of contact past {dormant_d:g}d; "
             f"idle, not alerted: {len(idle)} still in contact with the hub)")
     lines = [head]
     if silent:
@@ -132,8 +154,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--max-age-hours", type=float, default=24.0)
     ap.add_argument("--per-hive", action="store_true", help="check each hive instead of the fleet aggregate")
-    ap.add_argument("--max-silent-days", type=float, default=14.0)
-    ap.add_argument("--dormant-days", type=float, default=90.0)
+    ap.add_argument("--max-silent-days", type=float, default=DEFAULT_MAX_SILENT_DAYS)
+    ap.add_argument("--dormant-days", type=float, default=DEFAULT_DORMANT_DAYS,
+                    help="a hive with no record and no hub check-in for longer than this is dormant, not silent")
     ap.add_argument("--hub-status", help="saved GET /api/hub/benchmarks response; hives in contact with the hub are idle, not silent")
     ap.add_argument("index", nargs="?", default="data/index.json")
     args = ap.parse_args(argv)

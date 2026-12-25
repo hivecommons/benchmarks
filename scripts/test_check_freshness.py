@@ -48,7 +48,7 @@ def hive(hid, latest, **kw):
 
 
 class CheckHivesTest(unittest.TestCase):
-    # NOW = 2026-12-07T12:00Z; 14d silent, 90d dormant
+    # NOW = 2026-12-07T12:00Z; 14d silent; dormant at 90d unless the test names the 30d default
 
     def test_all_fresh(self):
         index = {"hives": [hive("a", "2026-12-07T10:00:00Z"), hive("b", "2026-11-30T00:00:00Z")]}
@@ -81,7 +81,7 @@ class CheckHivesTest(unittest.TestCase):
         index = {"hives": [hive("a", "2026-12-07T10:00:00Z"), hive("old", "2026-07-01T00:00:00Z")]}
         ok, msg = cf.check_hives(index, 14, 90, NOW)
         self.assertTrue(ok)
-        self.assertIn("dormant, not alerted: 1 past 90d", msg)
+        self.assertIn("dormant, not alerted: 1 out of contact past 90d", msg)
         self.assertIn("dormant:\n  old latest_published_at=2026-07-01T00:00:00Z", msg)
 
     def test_synthetic_ignored(self):
@@ -143,6 +143,66 @@ class CheckHivesTest(unittest.TestCase):
             self.assertFalse(ok, contacts)
             self.assertIn("silent: 1 of 1", msg)
 
+    def test_default_dormancy_boundaries(self):
+        # out of contact 29d and exactly 30d is still silent; 31d is dormant
+        index = {"hives": [hive("d29", "2026-11-08T12:00:00Z"), hive("d30", "2026-11-07T12:00:00Z"),
+                           hive("d31", "2026-11-06T12:00:00Z")]}
+        ok, msg = cf.check_hives(index, cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW)
+        self.assertFalse(ok)
+        self.assertTrue(msg.startswith("silent: 2 of 3"), msg)
+        self.assertIn("dormant, not alerted: 1 out of contact past 30d", msg)
+        silent, dormant = msg.split("\nsilent:\n")[1].split("\ndormant:\n")
+        self.assertIn("  d29 ", silent)
+        self.assertIn("  d30 ", silent)
+        self.assertNotIn("  d31 ", silent)
+        self.assertIn("  d31 latest_published_at=2026-11-06T12:00:00Z age_d=31.0", dormant)
+
+    def test_only_dormant_hives_pass(self):
+        # nobody can act on a hive with no record and no check-in for that long
+        index = {"hives": [hive("a", "2026-12-07T10:00:00Z"), hive("gone", "2026-10-26T12:00:00Z")]}
+        ok, msg = cf.check_hives(index, cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW, {})
+        self.assertTrue(ok, msg)
+        self.assertTrue(msg.startswith("fresh: 0 of 2"), msg)
+        self.assertIn("dormant:\n  gone ", msg)
+
+    def test_dormancy_clock_runs_from_last_contact(self):
+        # records 42d old; a check-in too old to be idle is still contact
+        index = {"hives": [hive("a", "2026-10-26T12:00:00Z")]}
+        for day, want_silent in (("2026-11-08", True),    # 29.5d out of contact: newly quiet, alert
+                                 ("2026-11-07", False),   # 30.5d: dormant
+                                 ("2026-10-01", False)):  # contact older than the records
+            ok, msg = cf.check_hives(index, cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW, {"a": day})
+            self.assertEqual(ok, not want_silent, day)
+            self.assertIn("silent:\n" if want_silent else "dormant:\n", msg)
+            self.assertIn(f"age_d=42.0 last_contact={day}", msg)
+        # a bad or future date is not contact: the clock runs from the records
+        for day in ("today", None, "2026-12-08"):
+            ok, msg = cf.check_hives(index, cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW, {"a": day})
+            self.assertTrue(ok, day)
+            self.assertIn("dormant:\n  a ", msg)
+            self.assertNotIn("last_contact=", msg)
+
+    def test_hive_returns_from_dormancy(self):
+        args = (cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW)
+        ok, msg = cf.check_hives({"hives": [hive("a", "2026-10-26T12:00:00Z")]}, *args)
+        self.assertTrue(ok)
+        self.assertIn("dormant:\n  a ", msg)
+        # it checks in again: idle
+        ok, msg = cf.check_hives({"hives": [hive("a", "2026-10-26T12:00:00Z")]}, *args, {"a": "2026-12-07"})
+        self.assertTrue(ok)
+        self.assertIn("idle:\n  a ", msg)
+        self.assertNotIn("dormant:", msg)
+        # it publishes again: fresh, listed nowhere
+        ok, msg = cf.check_hives({"hives": [hive("a", "2026-12-07T10:00:00Z")]}, *args)
+        self.assertTrue(ok)
+        self.assertEqual(msg, "fresh: 0 of 1 hives have not published in 14d "
+                              "(dormant, not alerted: 0 out of contact past 30d; "
+                              "idle, not alerted: 0 still in contact with the hub)")
+        # and going quiet again after that alerts again
+        ok, msg = cf.check_hives({"hives": [hive("a", "2026-11-17T12:00:00Z")]}, *args)
+        self.assertFalse(ok)
+        self.assertIn("silent:\n  a ", msg)
+
     def test_no_hives_passes(self):
         # losing every hive is the aggregate check's job
         for index in ({}, {"hives": []}):
@@ -192,6 +252,14 @@ class MainTest(unittest.TestCase):
         rc, out, _ = self.run_main(index, "--per-hive", "--dormant-days", "15")
         self.assertEqual(rc, 0)
         self.assertIn("dormant:", out)
+        # the default: 31d out of contact is dormant, and --dormant-days widens the alert window again
+        index = {"latest_published_at": ts(0), "hives": [hive("a", ts(0)), hive("b", ts(31))]}
+        rc, out, _ = self.run_main(index, "--per-hive")
+        self.assertEqual(rc, 0)
+        self.assertIn("dormant:\n  b ", out)
+        rc, _, err = self.run_main(index, "--per-hive", "--dormant-days", "90")
+        self.assertEqual(rc, 1)
+        self.assertIn("silent: 1 of 2", err)
 
     def test_hub_status_file(self):
         now = dt.datetime.now(dt.timezone.utc)
