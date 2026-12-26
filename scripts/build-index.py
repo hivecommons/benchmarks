@@ -41,7 +41,11 @@ def load(root):
         if os.path.basename(path) == "index.json":
             continue
         with open(path) as f:
-            data = json.load(f)
+            try:
+                data = json.load(f)
+            except ValueError as e:
+                # the decoder reports line and column but not which of the files
+                raise ValueError(f"{path}: not valid JSON: {e}") from e
         recs.extend(data if isinstance(data, list) else [data])
     return recs
 

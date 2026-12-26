@@ -83,8 +83,9 @@ class LoadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "bad.json"), "w") as f:
                 f.write("{")
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError) as cm:
                 bi.load(d)
+            self.assertIn(os.path.join(d, "bad.json") + ": not valid JSON", str(cm.exception))
 
 
 class MainTest(unittest.TestCase):
