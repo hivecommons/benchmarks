@@ -82,9 +82,10 @@ function page() {
 
 // Run app.js the way a browser does and let the boot promise chain drain.
 // `search` is the page's query string; { fail: true } makes every fetch 404 so
-// the .catch path runs. Returns the rendered elements and any console.error.
-async function boot(search = "", { fail = false } = {}) {
-  const idx = index();
+// the .catch path runs and { data } serves another index in place of the built
+// one. Returns the rendered elements and any console.error.
+async function boot(search = "", { fail = false, data } = {}) {
+  const idx = data || index();
   const { document } = page();
   const errors = [];
   const state = { url: "", stored: {} };
@@ -227,6 +228,25 @@ test("boot: sorting, drill-down, compare, filters and split update the page and 
   assert.match(el("by-model").innerHTML, /class="sub"/);
 
   assert.deepEqual(errors, []);
+});
+
+test("boot: a shared link to a model with no records says so and can be closed", async () => {
+  const { el, param, errors } = await boot("?model=nobody%2Fno-such-model");
+  assert.deepEqual(errors, []);
+  assert.equal(el("drill").hidden, false);
+  assert.match(el("drill").innerHTML, /no records for this model under the current filters/);
+
+  el("drill-close").listeners.click();
+  assert.equal(el("drill").hidden, true);
+  assert.equal(param("model"), null);
+});
+
+test("boot: an index with only synthetic records explains how to see them", async () => {
+  const idx = index();
+  const { el, errors } = await boot("", { data: { ...idx, synthetic_count: idx.count } });
+  assert.deepEqual(errors, []);
+  assert.equal(el("banner").hidden, false, "the banner stayed hidden");
+  assert.match(el("banner").textContent, /Only synthetic sample records/);
 });
 
 test("boot: a failed load shows the error banner and logs to the console", async () => {
