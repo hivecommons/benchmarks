@@ -205,6 +205,11 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         for path in set(re.findall(r"`(scripts/[\w./-]+)`", self.runbook)):
             self.assertTrue(os.path.isfile(os.path.join(REPO, path)), path)
 
+    def test_invalid_json_row_quotes_the_message_the_builder_prints(self):
+        builder = read(os.path.join(REPO, "scripts", "build-index.py"))
+        self.assertIn('f"{path}: not valid JSON: {e}"', builder)
+        self.assertIn("a traceback ending `<file>: not valid JSON`", self.runbook)
+
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):
