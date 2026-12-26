@@ -157,6 +157,16 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                       self.runbook)
         self.assertIn("workflow_dispatch:", "\n".join(self.pages_lines))
 
+    def test_rollback_lists_only_runs_that_deploy(self):
+        # A pull_request run skips deploy and a schedule run repeats the
+        # freshness checks, so the rerun candidates must be main push runs.
+        rollback = self.runbook.split("## Rollback", 1)[1].split("\n## ", 1)[0]
+        cmd = next(l for l in rollback.splitlines() if l.startswith("gh run list"))
+        self.assertIn("--branch main", cmd)
+        self.assertIn("--event push", cmd)
+        self.assertIn("if: github.event_name != 'pull_request'",
+                      job_body(self.pages_lines, "deploy"))
+
     def test_push_runs_never_check_freshness(self):
         # Detect promises it; the freshness steps must really be schedule-only.
         self.assertIn("push runs never check freshness", self.detect)

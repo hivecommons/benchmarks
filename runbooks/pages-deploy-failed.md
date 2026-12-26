@@ -230,11 +230,14 @@ issue. The site is up; only the cost figures use old rates.
 ## Rollback
 
 Use this when a deploy succeeded but the site shows wrong data or a broken
-page. Re-running an old run builds and deploys from that run's commit:
+page. Re-running an old run builds and deploys from that run's commit. Pick a
+`push` run: a `pull_request` run never deploys, so re-running it changes nothing
+on the site, and re-running a `schedule` run repeats the nightly freshness and
+pricing checks on the old commit, which can open alerts that are not true now.
 
 ```sh
 # the last run whose site you know was good
-gh run list --repo hivecommons/benchmarks --workflow pages --status success --limit 10
+gh run list --repo hivecommons/benchmarks --workflow pages --branch main --event push --status success --limit 10
 gh run rerun <good-run-id> --repo hivecommons/benchmarks
 ```
 
