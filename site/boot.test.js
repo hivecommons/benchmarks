@@ -42,18 +42,29 @@ function index() {
 }
 
 // A DOM just real enough for the boot path: every getElementById/#id target
-// app.js touches, recording innerHTML and appended <option>s so assertions can
-// read what rendered. querySelectorAll returns no nodes, so the listeners the
-// page attaches for later interaction are skipped (this test boots, it does
-// not click).
+// app.js touches, recording innerHTML, appended <option>s and event listeners,
+// so tests can read what rendered and fire what a visitor would.
+// querySelectorAll builds its nodes from the opening tags in innerHTML.
+function nodes(html, selector) {
+  const [tag, cls] = selector.split(".");
+  return [...html.matchAll(new RegExp(`<${tag}\\b([^>]*)>`, "g"))]
+    .filter(([, attrs]) => !cls || new RegExp(`class="(?:[^"]* )?${cls}[ "]`).test(attrs))
+    .map(([, attrs]) => {
+      const dataset = Object.fromEntries([...attrs.matchAll(/data-([a-z]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+      return { dataset, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } };
+    });
+}
+
 function page() {
   const els = new Map();
   const el = (id) => {
     let e = els.get(id);
     if (!e) {
       e = { id, hidden: false, innerHTML: "", textContent: "", value: "", checked: false, dataset: {}, children: [],
-        appendChild(c) { this.children.push(c); }, addEventListener() {}, removeEventListener() {},
-        querySelectorAll: () => [], querySelector: () => null, scrollIntoView() {} };
+        appendChild(c) { this.children.push(c); }, listeners: {}, found: {},
+        addEventListener(type, fn) { this.listeners[type] = fn; }, removeEventListener() {},
+        querySelectorAll(selector) { return (this.found[selector] = nodes(this.innerHTML, selector)); },
+        querySelector: () => null, scrollIntoView() {} };
       els.set(id, e);
     }
     return e;
@@ -76,13 +87,14 @@ async function boot(search = "", { fail = false } = {}) {
   const idx = index();
   const { document } = page();
   const errors = [];
+  const state = { url: "", stored: {} };
   const sandbox = {
     document,
     console: { error: (...a) => errors.push(a), log: () => {}, warn: () => {} },
     fetch: () => Promise.resolve(fail ? { ok: false } : { ok: true, json: () => Promise.resolve(idx) }),
     location: { search, href: `https://hivecommons.dev/benchmarks/${search}` },
-    history: { replaceState: () => {} },
-    localStorage: { getItem: () => null, setItem: () => {} },
+    history: { replaceState: (_s, _t, url) => { state.url = String(url); } },
+    localStorage: { getItem: () => null, setItem: (k, v) => { state.stored[k] = v; } },
     URL, URLSearchParams,
   };
   document.getElementById("f-role").value = "author";   // index.html's default selection
@@ -91,7 +103,8 @@ async function boot(search = "", { fail = false } = {}) {
   // reported as a separate file and left out of the floor in CI, #142).
   vm.runInNewContext(APP, sandbox, { filename: path.join(__dirname, "app.js") });
   await new Promise((r) => setImmediate(r));
-  return { el: (id) => document.getElementById(id), errors };
+  const param = (name) => new URL(state.url).searchParams.get(name);
+  return { el: (id) => document.getElementById(id), errors, state, param };
 }
 
 // What the default view (author role, synthetic excluded) holds, derived from
@@ -159,6 +172,61 @@ test("boot: drill-down, split-by-runtime and compare render from the URL", async
 
   assert.match(el("by-model").innerHTML, /class="sub"/, "split=runtime rendered no per-runtime sub-rows");
   assert.match(el("compare").innerHTML, /B − A/, "the compare table did not render");
+});
+
+// The by-model rows' last cell (retries / rec), top to bottom.
+const retriesColumn = (html) => [...html.matchAll(/<td class="num">([^<]*)<\/td><\/tr>/g)].map((m) => Number(m[1]));
+
+test("boot: sorting, drill-down, compare, filters and split update the page and the URL", async () => {
+  const { el, param, state, errors } = await boot();
+  const click = (id, selector, match) => {
+    const node = el(id).found[selector].find(match);
+    assert.ok(node, `no ${selector} to click in #${id}`);
+    node.listeners.click();
+    return node;
+  };
+
+  const before = retriesColumn(el("by-model").innerHTML);
+  const ascending = [...before].sort((a, b) => a - b);
+  click("by-model", "th", (th) => th.dataset.col === "retries");
+  assert.deepEqual(retriesColumn(el("by-model").innerHTML), ascending, "rows are not sorted by retries");
+  assert.equal(param("sort_model"), "retries");
+
+  // A chart row opens its drill-down, by mouse or keyboard, and toggles it shut.
+  const row = click("charts", "g.row", () => true);
+  const { id } = row.dataset;
+  assert.equal(param("model"), id);
+  assert.equal(el("drill").hidden, false);
+  let prevented = false;
+  el("charts").found["g.row"].find((g) => g.dataset.id === id).listeners.keydown({ key: "Enter", preventDefault: () => { prevented = true; } });
+  assert.ok(prevented, "Enter on a chart row must not also scroll the page");
+  assert.equal(el("drill").hidden, true);
+  assert.equal(param("model"), null);
+
+  // A leaderboard name button does the same, and the close button closes it.
+  const pick = click("by-model", "button.pick", () => true);
+  assert.equal(param("model"), pick.dataset.id);
+  el("drill-close").listeners.click();
+  assert.equal(el("drill").hidden, true);
+  assert.equal(param("model"), null);
+
+  el("cmp-a").listeners.change({ target: { value: id } });
+  assert.equal(param("a"), id);
+
+  el("f-role").value = "";
+  el("filters").listeners.input();
+  assert.equal(param("role"), "both", "an empty role must be spelled out, or reload falls back to the default");
+  el("f-role").value = "author";
+  el("filters").listeners.input();
+  assert.equal(param("role"), null, "the default role stays out of the URL");
+
+  el("f-split").checked = true;
+  el("f-split").listeners.change();
+  assert.equal(param("split"), "runtime");
+  assert.deepEqual(Object.values(state.stored), ["runtime"], "the split choice was not remembered");
+  assert.match(el("by-model").innerHTML, /class="sub"/);
+
+  assert.deepEqual(errors, []);
 });
 
 test("boot: a failed load shows the error banner and logs to the console", async () => {
