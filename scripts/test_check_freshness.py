@@ -42,6 +42,31 @@ class CheckTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("not a UTC timestamp", msg)
 
+    def test_future_record_does_not_hide_a_stopped_hub(self):
+        index = {"latest_published_at": "2099-01-01T00:00:00Z",
+                 "hives": [hive("skewed", "2099-01-01T00:00:00Z"), hive("a", "2026-12-05T12:00:00Z"),
+                           hive("demo", "2026-12-07T11:00:00Z", synthetic=True)]}
+        ok, msg = cf.check(index, 24, NOW)
+        self.assertFalse(ok, msg)
+        self.assertIn("latest_published_at=2026-12-05T12:00:00Z age_h=48.0", msg)
+        self.assertIn("ignored future-dated latest_published_at=2099-01-01T00:00:00Z", msg)
+
+    def test_future_record_leaves_other_hives_fresh(self):
+        index = {"latest_published_at": "2099-01-01T00:00:00Z",
+                 "hives": [hive("skewed", "2099-01-01T00:00:00Z"), hive("a", "2026-12-07T10:00:00Z")]}
+        ok, msg = cf.check(index, 24, NOW)
+        self.assertTrue(ok, msg)
+        self.assertIn("age_h=2.0", msg)
+
+    def test_only_future_records_is_stale(self):
+        ok, msg = cf.check({"latest_published_at": "2099-01-01T00:00:00Z"}, 24, NOW)
+        self.assertFalse(ok)
+        self.assertIn("no real record with a past timestamp", msg)
+
+    def test_small_clock_skew_is_fresh(self):
+        self.assertTrue(cf.check({"latest_published_at": "2026-12-07T13:00:00Z"}, 24, NOW)[0])
+        self.assertFalse(cf.check({"latest_published_at": "2026-12-07T13:00:01Z"}, 24, NOW)[0])
+
 
 def hive(hid, latest, **kw):
     return {"hive_id": hid, "latest_published_at": latest, "synthetic": False, **kw}
@@ -125,6 +150,17 @@ class CheckHivesTest(unittest.TestCase):
             ok, msg = cf.check_hives({"hives": [hive("a", latest)]}, 14, 90, NOW)
             self.assertFalse(ok)
             self.assertIn("not a UTC timestamp", msg)
+
+    def test_future_record_is_not_a_recent_one(self):
+        index = {"hives": [hive("a", "2099-01-01T00:00:00Z")]}
+        for contacts, ok_want, section in ((None, False, "silent"),
+                                           ({"a": "2026-12-07"}, True, "idle"),
+                                           ({"a": "2026-11-08"}, False, "silent"),
+                                           ({"a": "2026-10-01"}, True, "dormant")):
+            ok, msg = cf.check_hives(index, 14, 30, NOW, contacts)
+            self.assertEqual(ok, ok_want, msg)
+            self.assertIn(f"\n{section}:\n  a latest_published_at=2099-01-01T00:00:00Z", msg)
+            self.assertIn("(future-dated)", msg)
 
     def test_hive_in_contact_with_hub_is_idle(self):
         # old records, but its exporter reached the hub: nothing new to publish

@@ -74,6 +74,12 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   `scripts/check-freshness.py` makes the same check against a locally built
   index and exits 1 when the newest real record is more than 24 hours old:
   `scripts/build-index.sh && python3 scripts/check-freshness.py`.
+  `published_at` comes from each spoke's own clock, so a time more than an hour
+  ahead is ignored: the check prints `ignored future-dated
+  latest_published_at=...` and judges the other hives. `--per-hive` marks that
+  hive `(future-dated)` and does not count the record as recent. The site's
+  "last updated" line still shows the future time; fix the clock on that hive's
+  host.
 - One hive silent: `latest_published_at` is fresh, but one hive's own
   `hives[].latest_published_at` is old, so its leaderboard rows are frozen at
   its last month. List them with

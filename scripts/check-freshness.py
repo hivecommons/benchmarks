@@ -38,6 +38,10 @@ file, or while the hub or a hive is too old to report last_contact, the hive
 is never idle: unknown is never read as healthy, and its clock runs from its
 newest record alone.
 
+published_at is stamped by the spoke's own clock. A time more than an hour
+ahead of now is not evidence of a recent record: the fleet check falls back to
+the other real hives, and --per-hive reads the hive as quiet.
+
 Usage: check-freshness.py [--max-age-hours N] [index.json]
        check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
 
@@ -59,10 +63,20 @@ DEFAULT_MAX_SILENT_DAYS = 14.0
 # A quiet hive out of contact (no record, no check-in) for longer than this is
 # dormant and no longer alerts. Override with --dormant-days.
 DEFAULT_DORMANT_DAYS = 30.0
+# Clock skew tolerated on published_at before it counts as future-dated.
+MAX_SKEW_HOURS = 1.0
 
 
 def parse_ts(s):
     return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
+def is_future(ts, now):
+    """Return True when ts is a timestamp further ahead of now than clock skew explains."""
+    try:
+        return (parse_ts(ts) - now).total_seconds() > MAX_SKEW_HOURS * 3600
+    except (TypeError, ValueError):
+        return False
 
 
 def check(index, max_age_h, now):
@@ -70,12 +84,20 @@ def check(index, max_age_h, now):
     latest = index.get("latest_published_at")
     if not latest:
         return False, "stale: index has no latest_published_at (no real records)"
+    note = ""
+    if is_future(latest, now):
+        note = f" (ignored future-dated latest_published_at={latest})"
+        latest = max((h["latest_published_at"] for h in index.get("hives") or []
+                      if not h.get("synthetic") and h.get("latest_published_at")
+                      and not is_future(h["latest_published_at"], now)), default=None)
+        if not latest:
+            return False, "stale: no real record with a past timestamp" + note
     try:
         age_h = (now - parse_ts(latest)).total_seconds() / 3600
     except (TypeError, ValueError):
-        return False, f"stale: latest_published_at={latest!r} is not a UTC timestamp"
+        return False, f"stale: latest_published_at={latest!r} is not a UTC timestamp" + note
     status = "fresh" if age_h <= max_age_h else "stale"
-    return status == "fresh", f"{status}: latest_published_at={latest} age_h={age_h:.1f} max_age_h={max_age_h:g}"
+    return status == "fresh", f"{status}: latest_published_at={latest} age_h={age_h:.1f} max_age_h={max_age_h:g}{note}"
 
 
 def load_contacts(path):
@@ -122,12 +144,18 @@ def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
             shown = ", ".join(repos[:3])
             more = f" (+{len(repos) - 3} more)" if len(repos) > 3 else ""
             line += f" repos={shown}{more}"
+        future = is_future(latest, now)
+        if future:
+            line += " (future-dated)"
         contact_d = contact_age_days(contacts.get(hid), now)
         if contact_d is not None:
             line += f" last_contact={contacts[hid]}"
         # out of contact since the newer of the newest record and the last check-in
-        quiet_d = age_d if contact_d is None else min(age_d, contact_d)
-        if age_d <= max_silent_d:
+        if future:  # the record says nothing about when the hive last published
+            quiet_d = 0 if contact_d is None else contact_d
+        else:
+            quiet_d = age_d if contact_d is None else min(age_d, contact_d)
+        if not future and age_d <= max_silent_d:
             fresh += 1
         elif contact_d is not None and contact_d <= max_silent_d:
             idle.append(line)
