@@ -39,6 +39,17 @@ class RunbookDataTakedownTest(unittest.TestCase):
             self.assertIn(key, readme)
             self.assertIn(key, self.runbook)
 
+    def test_source_is_confirmed_stopped_before_the_hub_copy_is_edited(self):
+        stop = self.flat.index("Confirm step 1 took effect")
+        self.assertLess(stop, self.flat.index("## Remove from the hub"))
+        self.assertIn("Do not edit the hub copy until step 3 is done", self.flat)
+        self.assertIn("If an owner cannot be reached, the hub must stay disabled", self.flat)
+
+    def test_hub_is_re_enabled_only_after_the_source_is_confirmed(self):
+        verify = self.flat.split("## Verify", 1)[1]
+        self.assertIn("only when both are true: 1. step 3 is confirmed for every affected hive", verify)
+        self.assertIn("2. the hub copy, checked again just before the change, is still clean", verify)
+
 
 if __name__ == "__main__":
     unittest.main()
