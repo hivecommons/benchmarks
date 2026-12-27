@@ -106,7 +106,10 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   hivecommons/hive#26659 (merged 2026-12-24): a spoke with nothing new to
   publish still checks in with the hub, and only a spoke running a build
   with that change sends one, so a healthy hive on an older build is
-  reported silent until it upgrades. A hive
+  reported silent until it upgrades. If the
+  output ends `hub status unavailable`, the status fetch failed or the
+  response had no `last_contact`, so no hive could be listed as idle: fetch
+  the status again and re-run before treating the listed hives as silent. A hive
   or hub too old to report `last_contact` shows as silent too, so check the
   hive itself (`/api/status`) before calling it a wind-down:
   `benchmarks.publish: true`, no `benchmarks.last_error` and zero records

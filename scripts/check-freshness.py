@@ -101,13 +101,13 @@ def check(index, max_age_h, now):
 
 
 def load_contacts(path):
-    """Return the hub's {hive_id: YYYY-MM-DD} last_contact map, or {} when unavailable."""
+    """Return the hub's {hive_id: YYYY-MM-DD} last_contact map, or None when unavailable."""
     try:
         with open(path) as f:
             contacts = json.load(f).get("last_contact")
     except (OSError, ValueError, AttributeError):
         contacts = None
-    return contacts if isinstance(contacts, dict) else {}
+    return contacts if isinstance(contacts, dict) else None
 
 
 def contact_age_days(day, now):
@@ -194,8 +194,12 @@ def main(argv=None):
         index = json.load(f)
     now = dt.datetime.now(dt.timezone.utc)
     if args.per_hive:
-        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now,
-                              load_contacts(args.hub_status) if args.hub_status else None)
+        contacts = load_contacts(args.hub_status) if args.hub_status else None
+        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now, contacts)
+        if args.hub_status and contacts is None:
+            # otherwise a failed fetch reads exactly like hives that stopped checking in
+            msg += ("\n::warning::hub status unavailable (no readable last_contact in --hub-status file): "
+                    "no hive can be listed as idle, so a silent hive may still be in contact with the hub")
     else:
         ok, msg = check(index, args.max_age_hours, now)
     print(msg, file=sys.stdout if ok else sys.stderr)

@@ -303,15 +303,21 @@ class MainTest(unittest.TestCase):
         index = {"hives": [hive("b", old)]}
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "hub.json")
-            rc, _, _ = self.run_main(index, "--per-hive", "--hub-status", path)  # fetch failed
+            rc, _, err = self.run_main(index, "--per-hive", "--hub-status", path)  # fetch failed
             self.assertEqual(rc, 1)
+            self.assertIn("::warning::hub status unavailable", err)
+            self.assertTrue(err.startswith("silent:"), err)  # the status line stays first
             for body, want in ((json.dumps({"last_contact": {"b": now.strftime("%Y-%m-%d")}}), 0),
                                (json.dumps({"hives": {"b": 3}}), 1),  # hub predates last_contact
                                ("[]", 1), ("<html>", 1), ("", 1)):
                 with open(path, "w") as f:
                     f.write(body)
-                rc, _, _ = self.run_main(index, "--per-hive", "--hub-status", path)
+                rc, out, err = self.run_main(index, "--per-hive", "--hub-status", path)
                 self.assertEqual(rc, want, body)
+                # only a response without a last_contact map is reported as unavailable
+                self.assertEqual("hub status unavailable" in out + err, "last_contact" not in body, body)
+            rc, _, err = self.run_main(index, "--per-hive")  # not asked for, so nothing to report
+            self.assertNotIn("hub status unavailable", err)
 
 
 if __name__ == "__main__":
