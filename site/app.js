@@ -22,7 +22,9 @@
   // Harness ids as hive reports them → the CLI/runtime people know them by.
   const HARNESS_LABELS = { copilot: "Copilot CLI", claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", bob: "Bob",
     goose: "Goose", pi: "pi", omp: "omp", agy: "agy", aider: "Aider", cline: "Cline", kilo: "Kilo", muse: "Muse", omnigent: "Omnigent",
-    opencode: "OpenCode", openhands: "OpenHands", clanker: "Clanker", other: "other" };
+    opencode: "OpenCode", openhands: "OpenHands", clanker: "Clanker",
+    codewhale: "CodeWhale", crush: "Crush", droid: "Droid", grok: "Grok", hermes: "Hermes Agent", kiro: "Kiro", openclaw: "OpenClaw",
+    qwen: "Qwen Code", other: "other" };
   const harnessLabel = (h) => HARNESS_LABELS[h] || h || "?";
   // Display name of a canonical model: "vendor / id"; a runtime auto-select has no vendor.
   const modelLabel = (c) => c.canonical === "auto" ? "runtime auto-select" : `${c.vendor || "?"} / ${c.canonical}`;

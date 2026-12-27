@@ -41,7 +41,8 @@ HASH_DOMAIN = "hivecommons-benchmarks/v1/"
 ZERO_TIME = "0001-01-01T00:00:00Z"
 VERDICT_RANK = {"reject": 4, "changes_requested": 3, "requires_human": 2, "comment": 1, "approve": 0}
 HARNESSES = {"agy", "aider", "bob", "claude", "cline", "codex", "copilot", "gemini", "goose", "kilo",
-             "muse", "omnigent", "omp", "opencode", "openhands", "pi", "clanker"}
+             "muse", "omnigent", "omp", "opencode", "openhands", "pi", "clanker",
+             "codewhale", "crush", "droid", "grok", "hermes", "kiro", "openclaw", "qwen"}
 KIND_HINTS = [("doc", "docs"), ("sec", "security-fix"), ("ci", "ci-repair"), ("release", "release"),
               ("dep", "dependency-update"), ("renovate", "dependency-update"), ("triage", "triage"),
               ("refactor", "refactor")]
