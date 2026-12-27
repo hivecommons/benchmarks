@@ -241,6 +241,23 @@ test("boot: a shared link to a model with no records says so and can be closed",
   assert.equal(param("model"), null);
 });
 
+test("boot: the harness filter and the harness drill-down keep separate URL parameters", async () => {
+  const harness = index().cells.find((c) => !c.synthetic && c.role === "author" && c.harness).harness;
+
+  const filtered = await boot(`?harness=${encodeURIComponent(harness)}`);
+  filtered.el("filters").listeners.input();
+  assert.equal(filtered.param("harness"), harness, "the harness filter was dropped from the URL");
+  assert.equal(filtered.el("drill").hidden, true, "a filter must not open the drill-down");
+
+  const drilled = await boot(`?drill_harness=${encodeURIComponent(harness)}`);
+  assert.equal(drilled.el("drill").hidden, false, "the shared harness drill-down did not open");
+  assert.equal(drilled.el("f-harness").value, "", "the drill-down must not set the filter");
+  drilled.el("filters").listeners.input();
+  assert.equal(drilled.param("drill_harness"), harness);
+  assert.equal(drilled.param("harness"), null);
+  assert.deepEqual([...filtered.errors, ...drilled.errors], []);
+});
+
 test("boot: an index with only synthetic records explains how to see them", async () => {
   const idx = index();
   const { el, errors } = await boot("", { data: { ...idx, synthetic_count: idx.count } });

@@ -261,7 +261,9 @@
   const DEFAULT_ROLE = "author";
   const ROLE_BOTH = "both";       // role="" (both) is spelled ?role=both
   const SORT_PARAMS = { "by-model": "sort_model", "by-harness": "sort_harness", "by-runtime": "sort_runtime" };
-  const DIMS = ["model", "harness"];
+  // Query parameter of each drill-down dimension. "harness" alone is the harness
+  // filter (FILTER_PARAMS), so the harness drill-down needs its own name (#163).
+  const DIM_PARAMS = { model: "model", harness: "drill_harness" };
 
   function readUrl() {
     const q = new URLSearchParams(location.search);
@@ -276,7 +278,7 @@
       const v = q.get(param);
       if (v && COLUMNS.some((c) => c.id === v)) sortState[cid] = v;
     }
-    for (const d of DIMS) if (q.get(d)) sel = { dim: d, id: q.get(d) };
+    for (const [d, param] of Object.entries(DIM_PARAMS)) if (q.get(param)) sel = { dim: d, id: q.get(param) };
     cmp = [q.get("a") || "", q.get("b") || ""];
   }
   function syncUrl() {
@@ -288,7 +290,7 @@
     }
     set("synthetic", $("#f-synthetic").checked ? "1" : "");
     for (const [cid, param] of Object.entries(SORT_PARAMS)) set(param, sortState[cid] && sortState[cid] !== "n" ? sortState[cid] : "");
-    for (const d of DIMS) set(d, sel && sel.dim === d ? sel.id : "");
+    for (const [d, param] of Object.entries(DIM_PARAMS)) set(param, sel && sel.dim === d ? sel.id : "");
     set("a", cmp[0]); set("b", cmp[1]);
     history.replaceState(null, "", url);
   }
