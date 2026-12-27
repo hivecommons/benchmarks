@@ -240,7 +240,9 @@ issue. The site is up; only the cost figures use old rates.
 ## Rollback
 
 Use this when a deploy succeeded but the site shows wrong data or a broken
-page. Re-running an old run builds and deploys from that run's commit. Pick a
+page. If the data must not be public (a privacy leak or a takedown), follow
+[data-takedown.md](data-takedown.md) instead: a re-run can publish it again.
+Re-running an old run builds and deploys from that run's commit. Pick a
 `push` run: a `pull_request` run never deploys, so re-running it changes nothing
 on the site, and re-running a `schedule` run repeats the nightly freshness and
 pricing checks on the old commit, which can open alerts that are not true now.

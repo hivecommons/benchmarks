@@ -5,6 +5,7 @@ Operational procedures for the benchmarks site at <https://hivecommons.dev/bench
 | Runbook | Use when |
 | --- | --- |
 | [pages-deploy-failed.md](pages-deploy-failed.md) | The `pages` workflow is red on `main`, the site's "last updated" time is falling behind, a `benchmarks: no new fleet records in 24h`, `benchmarks: a hive has not published in 14d`, `benchmarks: live site failed verification`, `benchmarks: live-verify run failed` or `benchmarks: schema/pricing.json has drifted from hive pricing.go` issue opened, or a bad deploy needs rolling back. |
+| [data-takedown.md](data-takedown.md) | A privacy leak is in published data, or a publisher opened a `takedown: <hive_id>` issue. |
 
 The site is static. It has no server or metrics backend. The health signals are
 the live `data/index.json`, the `pages` workflow runs, the
