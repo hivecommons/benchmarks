@@ -210,6 +210,15 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn('f"{path}: not valid JSON: {e}"', builder)
         self.assertIn("a traceback ending `<file>: not valid JSON`", self.runbook)
 
+    def test_hub_status_unavailable_warning_is_pinned_to_the_script(self):
+        # Detect tells on-call to look for the warning check-freshness prints
+        # when --hub-status cannot be read; either side reworded alone
+        # strands the other.
+        script = read(os.path.join(REPO, "scripts", "check-freshness.py"))
+        self.assertIn('"\\n::warning::hub status unavailable (no readable last_contact in --hub-status file): "',
+                      script)
+        self.assertIn("`::warning::hub status unavailable`", self.runbook)
+
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):

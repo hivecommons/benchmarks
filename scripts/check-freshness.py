@@ -49,7 +49,9 @@ Stdlib only. Prints the status line first; --per-hive adds one line per
 silent, idle or dormant hive with its latest_published_at, age and — where the
 hive publishes consented repo names (index.hives[].repos, build-index.py) —
 the repos it last worked on, so an org member can recognize the hive and
-cross-check those repos' activity.
+cross-check those repos' activity. When --hub-status is given but its file
+has no readable last_contact, a ::warning::hub status unavailable line is
+appended after the status line: no hive can be listed as idle.
 """
 import argparse
 import datetime as dt
