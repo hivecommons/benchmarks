@@ -47,7 +47,7 @@ exporter (RFC) has to add.
 
 ## Enumerations hive already uses (schema should reuse them)
 
-* **Harness / CLI backend** (`crux/config`, `IsCLIBackend`): `agy aider bob claude cline codex copilot gemini goose kilo muse omnigent omp opencode openhands pi clanker codewhale crush droid grok hermes kiro openclaw qwen`. Inference backends (`litellm vllm watsonx …`) are separate.
+* **Harness** (`src/pkg/evidence/benchmarks/convert.go`, `knownHarnesses` — the set the exporter stamps on records; the schema adds its own `other` bucket): `agy aider bob claude clanker cline codex codewhale copilot crush droid gemini goose grok hermes kilo kiro muse omnigent omp openclaw opencode openhands pi qwen`. Not to be confused with `crux/config`'s `IsCLIBackend` (`agent_runtime.go`, `CLIBackends`), which lists the backends a hive can *launch* and is one shorter — it has no `clanker`. Harness records follow the exporter, not the launcher list; do not "reconcile" the schema against `IsCLIBackend`. Inference backends (`litellm vllm watsonx …`) are separate.
 * **Sandbox runtime** (`crux/config/agent_config.go`): `podman`, `job` (one-shot Kubernetes Job pod), `openshell`, `substrate`; plus `none` (in-process). The schema also keeps the legacy alias `kubernetes-job`; the enum stays open (`x-*`).
 * **Author kind**: `human | agent | bot`.
 * **Review verdict**: `approve | changes_requested | comment` (+ confidence 0–1).
