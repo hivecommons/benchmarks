@@ -80,9 +80,12 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
 sys.exit(0)
 '''
 
-# gh mock: always fails, so the repo-visibility lookup fails open.
+# gh mock: fails unless MOCK_GH_RESPONSE holds the GraphQL response to return.
 GH_MOCK = '''#!/usr/bin/env python3
-import sys
+import os, sys
+if "MOCK_GH_RESPONSE" in os.environ:
+    print(os.environ["MOCK_GH_RESPONSE"])
+    sys.exit(0)
 print("mock gh: not authenticated", file=sys.stderr)
 sys.exit(1)
 '''
@@ -144,6 +147,29 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertEqual(self.status_of(), "ok")
         self.assertEqual(len(self.records()), 1)
         self.assertIn("done; run scripts/build-index.sh", p.stderr)
+
+    def visibility(self, is_private, **extra):
+        repo = {"nameWithOwner": "acme/widgets", "isPrivate": is_private}
+        return json.dumps(dict({"data": {"r1": repo}}, **extra))
+
+    def test_public_repo_name_is_published(self):
+        p = self.run_sh(MOCK_GH_RESPONSE=self.visibility(False))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.records()[0]["task"]["repo"], "acme/widgets")
+
+    def test_repo_not_reported_public_is_withheld(self):
+        for is_private in (True, None):
+            with self.subTest(is_private=is_private):
+                p = self.run_sh(MOCK_GH_RESPONSE=self.visibility(is_private))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("repo", self.records()[0]["task"])
+
+    def test_graphql_errors_withhold_every_repo_in_the_chunk(self):
+        response = self.visibility(False, errors=[{"message": "rate limited"}])
+        p = self.run_sh(MOCK_GH_RESPONSE=response)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("repo visibility lookup failed", p.stderr)
+        self.assertNotIn("repo", self.records()[0]["task"])
 
     def test_visibility_lookup_failure_warns_and_fails_open(self):
         p = self.run_sh()
