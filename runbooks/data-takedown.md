@@ -94,11 +94,21 @@ gh api -X DELETE repos/hivecommons/benchmarks/actions/runs/<run-id>/logs
 ## Verify
 
 ```sh
-curl -sL https://hivecommons.dev/benchmarks/data/index.json | grep -cF -- '<leaked value or hive_hash>'
+git fetch origin main
+git grep -lF -e '<leaked value or hive_hash>' origin/main -- data/
+live=$(mktemp)
+curl -sSL --fail -o "$live" https://hivecommons.dev/benchmarks/data/index.json &&
+  git merge-base --is-ancestor <removal merge commit> "$(jq -r .source_commit "$live")" &&
+  grep -cF -- '<leaked value or hive_hash>' "$live"
 curl -s https://hive.hivecommons.dev/api/hub/benchmarks | jq '{enabled, pending_files, last_error, records: .hives["<hive_hash>"], last_contact: .last_contact["<hive_hash>"]}'
 ```
 
-- The first command prints `0`.
+- `git grep` prints nothing. Do not rely on the live index for this:
+  `index.json` holds aggregates, so it never contains `notes`, `agent.name` or
+  record ids, and it lists a repository only if the hive worked on it in its
+  final 30 days.
+- The live index check prints `0`. No output is not a pass: the fetch failed, or
+  the served site was not yet built from the removal.
 - `records` matches what is left for that hive (`0` after a takedown).
 - With `publish: false`, `last_contact` (a UTC date) stays at or before the day
   step 3 was finished. A later date means the hive is still sending: go back to

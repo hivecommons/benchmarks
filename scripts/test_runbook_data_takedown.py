@@ -1,4 +1,8 @@
+import json
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -49,6 +53,29 @@ class RunbookDataTakedownTest(unittest.TestCase):
         verify = self.flat.split("## Verify", 1)[1]
         self.assertIn("only when both are true: 1. step 3 is confirmed for every affected hive", verify)
         self.assertIn("2. the hub copy, checked again just before the change, is still clean", verify)
+
+    def test_verify_does_not_pass_on_the_live_index_alone(self):
+        verify = self.flat.split("## Verify", 1)[1]
+        self.assertIn("origin/main -- data/", verify)
+        self.assertIn("curl -sSL --fail", verify)
+        self.assertIn("git merge-base --is-ancestor", verify)
+        self.assertIn("No output is not a pass", verify)
+
+    def test_live_index_omits_fields_a_leak_can_sit_in(self):
+        record = json.loads(read("data", "sample", "hivecommons-2026-11-synthetic.json"))
+        record = record[0] if isinstance(record, list) else record
+        record["id"] = "leak-marker-id"
+        record["notes"] = "leak-marker-notes"
+        record["agent"]["name"] = "leak-marker-agent"
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "r.json"), "w", encoding="utf-8") as fh:
+                json.dump(record, fh)
+            out = os.path.join(tmp, "index.json")
+            subprocess.run([sys.executable, os.path.join(REPO, "scripts", "build-index.py"), tmp, out],
+                           check=True, capture_output=True)
+            with open(out, encoding="utf-8") as fh:
+                index = fh.read()
+        self.assertNotIn("leak-marker", index)
 
 
 if __name__ == "__main__":
