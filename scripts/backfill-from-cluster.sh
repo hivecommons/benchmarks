@@ -34,22 +34,29 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$WORK"
 
+# Last lines of a command's saved stderr, for the end of a WARN line.
+reason() { # file
+  if [ -s "$1" ]; then printf ': %s' "$(tail -n 3 "$1" | tr '\n' ' ' | cut -c1-300)"; fi
+}
+
 pull() { # ctx ns
   local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status
   mkdir -p "$dir"
-  pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep '^hive-' | head -1 || true)
+  pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>"$dir/pods.err" | tr ' ' '\n' | grep '^hive-' | head -1 || true)
   if [ -z "$pod" ]; then
     echo "no-pod" > "$dir/status"
-    echo "WARN $ctx/$ns: no Running hive- pod found; not scraped (pod restarting or crashed?)" >&2
+    echo "WARN $ctx/$ns: no Running hive- pod found; not scraped (pod restarting or crashed, or the pod lookup failed?)$(reason "$dir/pods.err")" >&2
     return 0
   fi
   # fresh tree every run: leftovers from an earlier scrape must not count as evidence
   rm -rf "$dir/tree"
   mkdir -p "$dir/tree"
   status=ok
-  if ! kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir/tree" 2>/dev/null; then
+  if ! kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence' 2>"$dir/exec.err" | tar xzf - -C "$dir/tree" 2>"$dir/tar.err"; then
     status=exec-failed
-    echo "WARN $ctx/$ns: kubectl exec or tar failed on pod $pod; not scraped (retry just this hive with --contexts \"$ctx\")" >&2
+    # kubectl's error first: when it fails, the local tar only complains about empty input
+    [ -s "$dir/exec.err" ] || cp "$dir/tar.err" "$dir/exec.err"
+    echo "WARN $ctx/$ns: kubectl exec or tar failed on pod $pod; not scraped (retry just this hive with --contexts \"$ctx\")$(reason "$dir/exec.err")" >&2
   elif [ ! -d "$dir/tree/evidence" ] || [ -z "$(find "$dir/tree/evidence" -name '*.json' -print -quit 2>/dev/null)" ]; then
     status=no-evidence
     echo "WARN $ctx/$ns: scrape succeeded but no evidence bundles under /data/evidence on pod $pod; not scraped" >&2
@@ -87,7 +94,7 @@ if [ -s "$WORK/repos.txt" ] && command -v gh >/dev/null; then
   split -l 60 "$WORK/repos.txt" "$WORK/repos.chunk."
   for chunk in "$WORK"/repos.chunk.*; do
     q="{ $(i=0; while read -r r; do i=$((i+1)); printf 'r%d: repository(owner:"%s", name:"%s") { nameWithOwner isPrivate } ' $i "${r%%/*}" "${r##*/}"; done < "$chunk") }"
-    if ! gh api graphql -f query="$q" 2>/dev/null | python3 -c 'import json,sys
+    if ! gh api graphql -f query="$q" 2>"$WORK/visibility.err" | python3 -c 'import json,sys
 try:
     d=json.load(sys.stdin)
 except ValueError:
@@ -96,7 +103,7 @@ if d.get("errors"):
     sys.exit(1)
 for v in (d.get("data") or {}).values():
     if v and v.get("isPrivate") is False: print(v["nameWithOwner"])' >> "$WORK/public-repos.txt"; then
-      echo "WARN: repo visibility lookup failed for $(wc -l < "$chunk") repo(s) in $chunk; treating them as private" >&2
+      echo "WARN: repo visibility lookup failed for $(wc -l < "$chunk") repo(s) in $chunk; treating them as private$(reason "$WORK/visibility.err")" >&2
     fi
   done
 fi

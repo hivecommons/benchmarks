@@ -48,6 +48,8 @@ def emit_tar(files):  # {name: bytes | None}; None marks a directory
     sys.stdout.buffer.write(buf.getvalue())
 
 if "pods" in args:  # kubectl get pods -o jsonpath={Running pods}
+    if os.environ.get("MOCK_PODS_FAIL"):
+        sys.exit("mock kubectl: pods is forbidden")
     if os.environ.get("MOCK_NO_POD"):
         print("other-pod-xyz")
     else:
@@ -64,7 +66,7 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
     cmd = args[-1]
     if "evidence" in cmd:
         if os.environ.get("MOCK_EXEC_FAIL"):
-            sys.exit(1)
+            sys.exit("mock kubectl: unable to upgrade connection")
         if os.environ.get("MOCK_EMPTY_EVIDENCE"):
             emit_tar({"evidence/acme/widgets": None})
         else:
@@ -147,6 +149,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         p = self.run_sh()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("repo visibility lookup failed", p.stderr)
+        self.assertIn("mock gh: not authenticated", p.stderr)
         # fail-open direction: an unreadable visibility means the repo name is
         # dropped, never published for a repo that might be private
         self.assertNotIn("repo", self.records()[0]["task"])
@@ -158,6 +161,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("hive-hosted-alpha", p.stderr)   # failing namespace named
         self.assertIn("mock-ctx", p.stderr)            # ... with its context
         self.assertIn("ERROR: scrape incomplete", p.stderr)
+        self.assertIn("mock kubectl: unable to upgrade connection", p.stderr)
         self.assertEqual(self.status_of(), "exec-failed")
         self.assertEqual(self.fleet_files(), [])       # nothing published
 
@@ -168,6 +172,12 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("no-pod", p.stderr)
         self.assertEqual(self.status_of(), "no-pod")
         self.assertEqual(self.fleet_files(), [])
+
+    def test_failed_pod_lookup_reports_why(self):
+        p = self.run_sh(MOCK_PODS_FAIL="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("mock kubectl: pods is forbidden", p.stderr)
+        self.assertEqual(self.status_of(), "no-pod")
 
     def test_scrape_without_evidence_bundles_fails_the_run(self):
         p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")
