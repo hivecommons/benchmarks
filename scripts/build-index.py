@@ -119,6 +119,9 @@ def main():
         return 1
 
     medians = costlib.fill_fleet_medians(recs)
+    now = dt.datetime.now(dt.timezone.utc)
+    # a revert can be linked for 14 days after the merge; until then false means "not yet known"
+    revert_cutoff = (now - dt.timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
     cells = {}
     hives = {}
     for r in recs:
@@ -151,7 +154,8 @@ def main():
             if out.get("pr_merged"):
                 c["cost_merged"] += 1
                 c["cost_merged_usd"] += cost["usd_est"]
-        if q.get("reverted_within_14d") in (True, False):
+        window_closed = out.get("pr_merged") and out.get("merged_at") and out["merged_at"] <= revert_cutoff
+        if window_closed and q.get("reverted_within_14d") in (True, False):
             c["revert_n"] += 1
             c["reverted"] += 1 if q["reverted_within_14d"] else 0
         c["interventions"] += out.get("human_interventions", 0) or 0
@@ -193,7 +197,7 @@ def main():
         h["repos"] = [repo for repo, last in sorted(repos.items(), key=lambda kv: kv[1], reverse=True) if last >= cutoff]
     real = [r for r in recs if not r.get("synthetic")]
     index = {
-        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source_commit": os.environ.get("GITHUB_SHA", "local"),
         "schema_version": "1",
         "index_version": "2",

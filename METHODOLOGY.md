@@ -47,6 +47,9 @@ classifies author records (#144).
 | Human interventions per record | Σ human interventions ÷ records. |
 | Retries | Σ retries ÷ records. |
 
+The 14-day revert rate covers only merges whose 14-day window has closed: a PR merged less than 14
+days before the index build is left out of both numerator and denominator.
+
 Rates carry a 95% Wilson score interval and their n.
 
 ## 3. Denominators and coverage

@@ -1,4 +1,5 @@
 import contextlib
+import datetime as dt
 import importlib.util
 import io
 import json
@@ -208,10 +209,12 @@ class MainTest(unittest.TestCase):
     def test_cell_counts_rates_and_wall_histogram(self):
         with tempfile.TemporaryDirectory() as d:
             recs = [
-                record("1", outcome={"pr_opened": True, "pr_merged": True, "ci_green_first_try": True, "wall_clock_s": 0.3 * HOUR, "human_interventions": 2, "retries": 1},
+                record("1", outcome={"pr_opened": True, "pr_merged": True, "ci_green_first_try": True, "wall_clock_s": 0.3 * HOUR, "human_interventions": 2, "retries": 1,
+                                    "merged_at": "2026-03-01T00:00:00Z"},
                        quality={"reverted_within_14d": False}),
                 record("2", outcome={"pr_opened": True, "pr_merged": False, "ci_green_first_try": False, "wall_clock_s": 5 * HOUR}, quality={"reverted_within_14d": True}),
-                record("3", outcome={"pr_opened": False, "pr_merged": True, "wall_clock_s": 1000 * HOUR}),
+                record("3", outcome={"pr_opened": False, "pr_merged": True, "wall_clock_s": 1000 * HOUR, "merged_at": "2026-03-01T00:00:00Z"},
+                       quality={"reverted_within_14d": True}),
             ]
             write(d, "x.json", recs)
             _, idx, _ = run_main(d)
@@ -227,6 +230,19 @@ class MainTest(unittest.TestCase):
         self.assertEqual(c["wall"][-1], 1)
         self.assertEqual(c["canonical"], "claude-sonnet-5.5")
         self.assertEqual(c["vendor"], "anthropic")
+
+    def test_revert_counts_only_closed_14_day_windows(self):
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def merged(rid, days_ago, reverted):
+            at = (now - dt.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return record(rid, outcome={"pr_opened": True, "pr_merged": True, "merged_at": at},
+                          quality={"reverted_within_14d": reverted})
+
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [merged("old", 15, False), merged("new-ok", 13, False), merged("new-reverted", 13, True)])
+            _, idx, _ = run_main(d)
+        self.assertEqual((sum(c["revert_n"] for c in idx["cells"]), sum(c["reverted"] for c in idx["cells"])), (1, 0))
 
     def test_month_fallback_and_acmm(self):
         with tempfile.TemporaryDirectory() as d:
