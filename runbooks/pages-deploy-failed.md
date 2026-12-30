@@ -37,7 +37,11 @@ Nine issues can open on their own. Each links the run that opened it:
   (`alert-on-alert-failure`). While that job is red its alerts open or close
   no issue: the nightly-only ones (stale fleet records, silent hives, pricing
   drift, hive-ports drift) can then wait up to 24h, and an issue left open
-  suppresses the next alert of its class. Open the linked run
+  suppresses the next alert of its class. Nothing watches the watcher itself:
+  if `alert-on-alert-failure` is the job that failed, the run is red with no
+  issue open (the same regress limit #122 accepted for `live-verify`), so a
+  red scheduled or `main` push run with no matching issue is this case too.
+  Open the linked run
   (`gh run view <run-id> --repo hivecommons/benchmarks --log-failed`), fix the
   failing job, and check the site and the open issues by hand per
   [Detect](#detect) until the run is green again.
@@ -454,9 +458,12 @@ linking the recovering run:
   check-in (`--dormant-days`), and no never-published hive is alerted. Dormancy is the check's own wind-down determination, and
   where a consent-opted-out hive that is not in contact with the hub ends up,
   because it publishes no org or repo name its owner could be addressed by.
-- `pages: an alert job failed` closes when a scheduled or `main` push run
-  completes with none of its alert or recover jobs failed
-  (`recover-alert-failure`).
+- `pages: an alert job failed` closes when a nightly scheduled run completes
+  with `build`, `deploy` and every alert and recover job green — succeeded or
+  legitimately skipped, never cancelled (`recover-alert-failure`). A `main`
+  push run cannot close it: the nightly-only alert jobs are skipped there,
+  not proven healthy, so a push-run close would hide a persistent nightly
+  failure behind repeated "Recovered" comments.
 
 While one of the `pages` workflow's alert issues or `benchmarks: live-verify
 run failed` is open, a repeat failure comments its run URL on the existing

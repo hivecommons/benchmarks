@@ -303,19 +303,34 @@ class PagesWorkflowTest(unittest.TestCase):
 
     def test_recover_alert_failure_wired_to_the_watched_jobs(self):
         # The watcher's own issue must not stay open for ever: an open issue
-        # suppresses the next alert of its class. It needs exactly the jobs the
-        # watcher needs and may close only when none of them failed.
+        # suppresses the next alert of its class. It may close only on a
+        # scheduled run: eight of the watched jobs are nightly-only, so on a
+        # `main` push run they are skipped, not proven healthy, and letting a
+        # push run close the issue would hide a persistent nightly failure
+        # behind "Recovered" comments. It needs the watcher's jobs plus
+        # `build` and `deploy` (a nightly run that failed in the deploy path
+        # proves nothing about the alert jobs it skipped), and a cancelled
+        # run proves nothing either.
         watcher = self.job("alert-on-alert-failure")
         recover = self.job("recover-alert-failure")
-        self.assertEqual([l for l in recover if l.startswith("needs:")],
-                         [l for l in watcher if l.startswith("needs:")])
+        w = re.search(r"needs: \[([^\]]+)\]", "\n".join(watcher))
+        r = re.search(r"needs: \[([^\]]+)\]", "\n".join(recover))
+        self.assertIsNotNone(w, "the watcher must list its needs in flow style")
+        self.assertIsNotNone(r, "the recover job must list its needs in flow style")
+        watched = [j.strip() for j in w.group(1).split(",")]
+        recovering = [j.strip() for j in r.group(1).split(",")]
+        self.assertEqual(sorted(recovering), sorted(watched + ["build", "deploy"]))
         cond = [l for l in recover if l.startswith("if:")]
         self.assertEqual(len(cond), 1)
         self.assertIn("always()", cond[0])
         self.assertIn("!contains(needs.*.result, 'failure')", cond[0],
                       "it may close only when no watched job failed")
+        self.assertIn("!contains(needs.*.result, 'cancelled')", cond[0],
+                      "a cancelled run proves nothing")
         self.assertIn("github.event_name == 'schedule'", cond[0])
-        self.assertIn("github.ref == 'refs/heads/main'", cond[0])
+        self.assertNotIn("github.ref == 'refs/heads/main'", cond[0],
+                         "a `main` push run must not close the issue: the "
+                         "nightly-only jobs are skipped there, not proven healthy")
         self.assertEqual(self.job_permissions("recover-alert-failure"),
                          ["permissions:", "issues: write"])
         # The close job finds the issue by exact title, so it must be the title

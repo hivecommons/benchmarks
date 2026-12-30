@@ -409,10 +409,15 @@ jobs:
   recover-alert-failure:
     # The other half of #235: an alert issue left open suppresses the next
     # alert of its class, so the alert-job failure issue needs its own
-    # recovery. It needs the same jobs as alert-on-alert-failure and may
-    # close their issue only when none of them failed.
-    if: always() && !contains(needs.*.result, 'failure') && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    needs: [alert-on-failure, alert-on-stale, alert-on-silent-hives, alert-on-pricing-drift, alert-on-hive-ports-drift, alert-on-quarantine, recover-on-success, recover-stale, recover-silent-hives, recover-pricing-drift, recover-hive-ports-drift, recover-quarantine]
+    # recovery. It may close only on a scheduled run: eight of the watched
+    # jobs are nightly-only, so on a `main` push run they are skipped, not
+    # proven healthy, and letting a push run close the issue would hide a
+    # persistent nightly failure behind "Recovered" comments. It needs the
+    # watcher's jobs plus `build` and `deploy` — a nightly run that failed in
+    # the deploy path proves nothing about the alert jobs it skipped — and a
+    # cancelled run proves nothing either.
+    if: always() && github.event_name == 'schedule' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: [build, deploy, alert-on-failure, alert-on-stale, alert-on-silent-hives, alert-on-pricing-drift, alert-on-hive-ports-drift, alert-on-quarantine, recover-on-success, recover-stale, recover-silent-hives, recover-pricing-drift, recover-hive-ports-drift, recover-quarantine]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -426,5 +431,5 @@ jobs:
           title="pages: an alert job failed"
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
-            gh issue close "$n" --comment "Recovered: no alert or recover job of the pages run failed ($RUN_URL). Closing automatically."
+            gh issue close "$n" --comment "Recovered: build, deploy and every alert and recover job succeeded or was skipped ($RUN_URL). Closing automatically."
           done

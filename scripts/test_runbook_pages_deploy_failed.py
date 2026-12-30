@@ -149,9 +149,17 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("(`alert-on-alert-failure`)", alert)
         self.assertIn("up to 24h", alert)
         self.assertIn("suppresses the next alert of its class", alert)
+        # Nothing watches the watcher: if alert-on-alert-failure itself is the
+        # job that failed, the run is red with no issue open, so the Detect
+        # entry must say so or that red run reads as "no issue was needed".
+        self.assertIn("Nothing watches the watcher itself", alert)
         # The failure and its recovery must both be documented in After the
-        # incident, with the job that closes named as the one that opens.
-        self.assertIn("`pages: an alert job failed` closes when a scheduled or `main` push run",
+        # incident, with the job that closes named as the one that opens. The
+        # close is nightly-only: eight watched jobs never run on a `main`
+        # push, so a push-run close would vouch for jobs it merely skipped.
+        self.assertIn("`pages: an alert job failed` closes when a nightly scheduled run",
+                      " ".join(self.after.split()))
+        self.assertIn("A `main` push run cannot close it",
                       " ".join(self.after.split()))
         self.assertIn("(`recover-alert-failure`)", self.after)
 
