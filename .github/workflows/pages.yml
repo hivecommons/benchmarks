@@ -19,6 +19,7 @@ jobs:
       stale: ${{ steps.freshness.outcome == 'failure' }}
       silent_hives: ${{ steps.hive_freshness.outcome == 'failure' }}
       pricing_drift: ${{ steps.pricing.outcome == 'failure' }}
+      hive_ports_drift: ${{ steps.hive_ports.outcome == 'failure' }}
       quarantined: ${{ steps.index.outputs.quarantined }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,6 +51,12 @@ jobs:
         id: pricing
         continue-on-error: true
         run: python3 scripts/check-pricing-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
+      - name: Hive ports drift check (alerts on nightly runs only)
+        # The Python ports of hive's model-id resolver, model normalizer and
+        # harness list (#183); same warn/fail shape as the pricing check.
+        id: hive_ports
+        continue-on-error: true
+        run: python3 scripts/check-hive-ports-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
       - name: Build and validate index
         id: index
         # Records that fail validation are quarantined — excluded from the
@@ -194,6 +201,29 @@ jobs:
             gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
           fi
 
+  alert-on-hive-ports-drift:
+    if: github.event_name == 'schedule' && needs.build.outputs.hive_ports_drift == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report hive ports drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: the model-id and harness ports have drifted from hive"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" \
+              --body "The nightly hive-ports drift check found differences ($RUN_URL, step Hive ports drift check). scripts/modelid.py, scripts/costlib.py or the harness lists no longer match hive's Go test tables, so model rows can split or fold wrong and a new hive harness is missing here. Follow runbooks/pages-deploy-failed.md (Re-sync the hive ports)."
+          else
+            gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
+          fi
+
   alert-on-quarantine:
     # The build quarantined records that failed validation and deployed the
     # valid remainder (#181): the site is up but incomplete, which is the same
@@ -304,6 +334,25 @@ jobs:
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: pricing drift check passes ($RUN_URL). Closing automatically."
+          done
+
+  recover-hive-ports-drift:
+    if: always() && github.event_name == 'schedule' && needs.build.result == 'success' && needs.build.outputs.hive_ports_drift != 'true'
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close alert issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: the model-id and harness ports have drifted from hive"
+          for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
+            gh issue close "$n" --comment "Recovered: the hive-ports drift check passes ($RUN_URL). Closing automatically."
           done
 
   recover-quarantine:

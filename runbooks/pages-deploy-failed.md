@@ -24,7 +24,7 @@ that introduces an invalid record is red rather than silently incomplete.
 
 ## Detect
 
-Seven issues can open on their own. Each links the run that opened it:
+Eight issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
@@ -63,6 +63,13 @@ Seven issues can open on their own. Each links the run that opened it:
   pricing (`alert-on-pricing-drift`). The site still deployed, but costs use
   stale rates until the changed rows are copied over. Go to
   [Sync the price table](#sync-the-price-table).
+- `benchmarks: the model-id and harness ports have drifted from hive`: the
+  nightly scheduled run found the Python ports of hive's Go logic —
+  `scripts/modelid.py`, `scripts/costlib.py` and the harness-id lists — out
+  of step with hive's own test tables (`alert-on-hive-ports-drift`). The site
+  still deployed, but a changed folding rule can split or fold a model's rows
+  wrong, and a harness new in hive is missing here until the ports are
+  synced. Go to [Re-sync the hive ports](#re-sync-the-hive-ports).
 - `benchmarks: live-verify run failed`: a scheduled `live-verify` run failed
   outside its `continue-on-error` verification steps — the checkout, or the
   `report` step that opens the issues above (`alert-on-failure`; scheduled
@@ -192,6 +199,7 @@ because that commit usually holds the cause.
 | `Unit tests` or `Site unit tests` | A code change broke a test, or dropped `scripts/` below the 90% coverage floor or `site/app.js` below the 90% line-coverage floor (the step log names the missing lines). Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
 | `Guard against temp artifacts` | A build step left an untracked file in the tree. | The step prints the paths. |
 | `Pricing drift check` (`::warning::` lines; the step never fails the run) | hive changed `pkg/tokens/pricing.go` and `schema/pricing.json` was not synced. On nightly runs this opens the pricing-drift issue. | `python3 scripts/check-pricing-drift.py` lists the changed rows. Go to [Sync the price table](#sync-the-price-table). |
+| `Hive ports drift check` (`::warning::` lines; the step never fails the run) | hive changed its model-id resolver, model normalizer or harness list and the Python ports in `scripts/` were not synced. On nightly runs this opens the hive-ports-drift issue. | `python3 scripts/check-hive-ports-drift.py` lists the mismatching cases. Go to [Re-sync the hive ports](#re-sync-the-hive-ports). |
 | `deploy` (with `build` green) | GitHub Pages or Actions side, or the `github-pages` environment settings. | Check <https://www.githubstatus.com/>, then re-run the job. |
 
 Reproduce the build locally, the same way CI runs it:
@@ -266,6 +274,36 @@ issue. The site is up; only the cost figures use old rates.
 5. Open one PR with both files; #79 and #98 are examples. Close the issue when
    it merges (see [After the incident](#after-the-incident)).
 
+### Re-sync the hive ports
+
+Use this for the `benchmarks: the model-id and harness ports have drifted
+from hive` issue. The site is up; only the ports of hive's Go logic in this
+repository are stale.
+
+1. List the differences: `python3 scripts/check-hive-ports-drift.py`. It
+   fetches hive's own Go test tables (`modelfamily_test.go`,
+   `pricing_test.go`) and harness list (`convert.go`), replays every case
+   through `scripts/modelid.py` and `scripts/costlib.py`, and diffs the
+   harness ids against `schema/result.schema.json` and
+   `scripts/convert-evidence.py`. If it prints `hive ports drift check could
+   not run` instead, the issue is not about the ports: a source file moved
+   (HTTP 404 or 410) or its test tables can no longer be parsed. Fix the URL
+   or the parser in the script.
+2. For a harness difference, add the new harness id to the schema enum, the
+   `HARNESSES` set in `scripts/convert-evidence.py`, `HIVE_HARNESSES` in
+   `scripts/test_harnesses_agree.py` and `HARNESS_LABELS` in `site/app.js`;
+   that test pins all four lists to each other.
+3. For a model-id difference, port the changed folding or vendor rule into
+   `scripts/modelid.py` or `scripts/costlib.py` and pin the case in
+   `scripts/test_modelid.py` or `scripts/test_costlib.py`. Where the port
+   legitimately diverges, record the case in `KNOWN_RESOLVE_DIFFERENCES` or
+   `KNOWN_NORMALIZE_DIFFERENCES` in `scripts/check-hive-ports-drift.py`
+   instead, with the reason, as the existing entries do.
+4. Check: `python3 scripts/check-hive-ports-drift.py --fail` exits 0, and
+   `python3 -m unittest discover -s scripts -p 'test_*.py'` passes.
+5. Open one PR; close the issue when it merges (see
+   [After the incident](#after-the-incident)).
+
 ## Rollback
 
 Use this when a deploy succeeded but the site shows wrong data or a broken
@@ -299,7 +337,7 @@ so the fix stays.
 
 ## After the incident
 
-The `pages` workflow closes five of the alert issues, with a comment
+The `pages` workflow closes six of the alert issues, with a comment
 linking the recovering run:
 
 - `pages: build or deploy failed` closes when a scheduled or `main` push run
@@ -310,6 +348,8 @@ linking the recovering run:
   finds the newest fleet record fresh again.
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
   a nightly scheduled run finds no drift.
+- `benchmarks: the model-id and harness ports have drifted from hive` closes
+  when a nightly scheduled run finds the ports back in step with hive's Go.
 - `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
   run finds no silent hive: each one is publishing again, idle but in contact
   with the hub, or dormant after more than 30 days with no record and no

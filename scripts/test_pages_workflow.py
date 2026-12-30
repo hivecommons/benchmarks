@@ -185,6 +185,33 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("needs.build.outputs.pricing_drift == 'true'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-pricing-drift"), ["permissions:", "issues: write"])
 
+    def test_hive_ports_drift_alert_wired_to_ports_step(self):
+        # Same hops as the pricing alert: step id -> build output -> job `if:`.
+        build = self.job("build")
+        out = [l for l in build if l.startswith("hive_ports_drift:")]
+        self.assertEqual(len(out), 1, "build must export a hive_ports_drift output")
+        m = re.search(r"steps\.([\w-]+)\.outcome == 'failure'", out[0])
+        self.assertIsNotNone(m, out[0])
+        self.assertIn("id: " + m.group(1), build, "hive_ports_drift reads a step id the build job lacks")
+        idx = build.index("id: " + m.group(1))
+        start = max(i for i in range(idx) if build[i].startswith("- "))
+        end = next((i for i in range(idx, len(build)) if build[i].startswith("- ")), len(build))
+        step = build[start:end]
+        self.assertIn("continue-on-error: true", step, "drift must alert, not block the deploy")
+        run = [l for l in step if l.startswith("run:")]
+        self.assertEqual(len(run), 1)
+        self.assertIn("scripts/check-hive-ports-drift.py", run[0])
+        self.assertIn("--fail-on-drift", run[0])
+        self.assertIn("github.event_name == 'schedule'", run[0])
+
+        alert = self.job("alert-on-hive-ports-drift")
+        self.assertIn("needs: build", alert)
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("needs.build.outputs.hive_ports_drift == 'true'", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-hive-ports-drift"), ["permissions:", "issues: write"])
+
     def test_quarantine_alert_wired_to_index_step(self):
         # build-index.sh surfaces the quarantine as the `quarantined` step
         # output; a broken hop (missing step id, renamed output) would make
@@ -275,6 +302,19 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("github.event_name == 'schedule'", cond)
         self.assertIn("needs.build.result == 'success'", cond)
         self.assertIn("needs.build.outputs.pricing_drift != 'true'", cond)
+
+    def test_recover_hive_ports_drift_wired_to_drift_output(self):
+        self.assertTrue(any(l.startswith("hive_ports_drift:") for l in self.job("build")))
+        cond = self._recover("recover-hive-ports-drift")
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.build.outputs.hive_ports_drift != 'true'", cond)
+        # The close job finds the issue by exact title, so it must be the title
+        # the alert opens.
+        opened, closed = ([l for l in self.job(n) if l.startswith("title=")]
+                          for n in ("alert-on-hive-ports-drift", "recover-hive-ports-drift"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened, closed)
 
     def test_issue_titles_matched_via_jq_arg(self):
         # The title lives in one shell variable; jq must not hardcode a second copy.

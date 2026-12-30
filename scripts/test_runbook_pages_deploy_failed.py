@@ -88,14 +88,15 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         # on-call cannot triage; a Detect bullet without a workflow is fiction.
         opened = alert_titles(self.pages_lines) | alert_titles(self.live_lines)
         self.assertEqual(set(t for t, _ in self.detect_bullets()), opened)
-        self.assertIn("Seven issues can open on their own", self.detect)
-        self.assertEqual(len(opened), 7)
+        self.assertIn("Eight issues can open on their own", self.detect)
+        self.assertEqual(len(opened), 8)
 
     def test_repeat_comment_behavior_of_every_alert_job(self):
         # The After-the-incident paragraph tells on-call to check an open issue's
         # comments for a second outage. Which jobs actually comment on a repeat
         # failure is workflow structure, not prose: pin it per job.
-        for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift", "alert-on-quarantine"):
+        for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift",
+                     "alert-on-hive-ports-drift", "alert-on-quarantine"):
             self.assertIn("gh issue comment", "\n".join(job_body(self.pages_lines, name)), name)
         self.assertNotIn("gh issue comment",
                          "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
@@ -121,7 +122,7 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("- name: Per-hive freshness", "\n".join(self.pages_lines))
 
     def test_closes_list_matches_the_recover_jobs(self):
-        # "The `pages` workflow closes five of the alert issues": the five titles
+        # "The `pages` workflow closes six of the alert issues": the six titles
         # the runbook lists must be exactly the titles the recover-* jobs close.
         closes = re.findall(r"^- `([^`]+)` closes", self.after, re.M)
         recovered = set()
@@ -130,7 +131,7 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                 recovered |= set(re.findall(r'title="([^"]+)"',
                                             "\n".join(job_body(self.pages_lines, name) or [])))
         self.assertEqual(set(closes), recovered)
-        self.assertEqual(len(closes), 5)
+        self.assertEqual(len(closes), 6)
 
     def test_live_verify_closes_its_own_two(self):
         closed = set(re.findall(r'close_issue "([^"]+)"', "\n".join(self.live_lines)))
