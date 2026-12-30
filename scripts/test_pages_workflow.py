@@ -266,6 +266,65 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("QUARANTINED: ${{ needs.build.outputs.quarantined }}",
                       "\n".join(alert))
 
+    def job_ids(self):
+        idx, _ = block(self.lines, 0, "jobs:")
+        return [l.strip()[:-1] for l in self.lines[idx + 1:]
+                if l.strip() and indent(l) == 2 and l.strip().endswith(":")]
+
+    def test_alert_jobs_have_their_own_failure_path(self):
+        # #235: `failure()` in a job-level `if` sees only the job's direct
+        # needs, so alert-on-failure (needs build and deploy) cannot see a red
+        # alert-on-* or recover-* sibling: the run went red, no issue opened
+        # and nobody was told. The watcher must need every other alert and
+        # recover job, so a new one added without being listed here stays dark
+        # and fails this test. The two jobs this test adds cannot watch each
+        # other (a needs cycle), and a failed recover-alert-failure leaves an
+        # issue visibly open rather than dark, so both are exempt.
+        alert = self.job("alert-on-alert-failure")
+        m = re.search(r"needs: \[([^\]]+)\]", "\n".join(alert))
+        self.assertIsNotNone(m, "the watcher must list its needs in flow style")
+        watched = [j.strip() for j in m.group(1).split(",")]
+        expected = [j for j in self.job_ids()
+                    if j not in ("alert-on-alert-failure", "recover-alert-failure")
+                    and (j.startswith("alert-") or j.startswith("recover-"))]
+        self.assertEqual(sorted(watched), sorted(expected))
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("always()", cond[0], "a skipped alert job must not stop the watcher")
+        self.assertIn("contains(needs.*.result, 'failure')", cond[0],
+                      "must fire on a watched job's failure, not on the transitive "
+                      "build failure a skipped alert job inherited")
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("github.ref == 'refs/heads/main'", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-alert-failure"),
+                         ["permissions:", "issues: write"])
+        self.assertIn("gh issue comment", "\n".join(alert),
+                      "a repeat failure must comment on the open issue, not open a duplicate")
+
+    def test_recover_alert_failure_wired_to_the_watched_jobs(self):
+        # The watcher's own issue must not stay open for ever: an open issue
+        # suppresses the next alert of its class. It needs exactly the jobs the
+        # watcher needs and may close only when none of them failed.
+        watcher = self.job("alert-on-alert-failure")
+        recover = self.job("recover-alert-failure")
+        self.assertEqual([l for l in recover if l.startswith("needs:")],
+                         [l for l in watcher if l.startswith("needs:")])
+        cond = [l for l in recover if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("always()", cond[0])
+        self.assertIn("!contains(needs.*.result, 'failure')", cond[0],
+                      "it may close only when no watched job failed")
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("github.ref == 'refs/heads/main'", cond[0])
+        self.assertEqual(self.job_permissions("recover-alert-failure"),
+                         ["permissions:", "issues: write"])
+        # The close job finds the issue by exact title, so it must be the title
+        # the watcher opens.
+        opened, closed = ([l for l in self.job(n) if l.startswith("title=")]
+                          for n in ("alert-on-alert-failure", "recover-alert-failure"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened, closed)
+
     def test_every_referenced_build_output_is_declared(self):
         # An undeclared job output reads as the empty string, silently (#195).
         declared = {l.split(":", 1)[0] for l in self.job("build") if re.match(r"\w+:", l)}

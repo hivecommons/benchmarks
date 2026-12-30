@@ -261,6 +261,37 @@ jobs:
             gh issue comment "$existing" --body-file "$body"
           fi
 
+  alert-on-alert-failure:
+    # The alert jobs' own failure path, the #122 fix for live-verify applied
+    # here: `failure()` in a job-level `if` sees only that job's direct
+    # `needs`, so alert-on-failure (needs build and deploy) cannot see a red
+    # alert-on-* or recover-* sibling, and a failed gh call, an `issues:
+    # write` permissions regression or a jq change left the run red with no
+    # issue and no other signal (#235). `needs.*` lists direct needs only, so
+    # contains(...) fires on a failed watched job, not on the build failure a
+    # skipped alert job inherited.
+    if: always() && contains(needs.*.result, 'failure') && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: [alert-on-failure, alert-on-stale, alert-on-silent-hives, alert-on-pricing-drift, alert-on-hive-ports-drift, alert-on-quarantine, recover-on-success, recover-stale, recover-silent-hives, recover-pricing-drift, recover-hive-ports-drift, recover-quarantine]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report alert-job failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="pages: an alert job failed"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" \
+              --body "A job that opens or closes the alert issues failed (a gh API error, an issues: write permissions regression or a jq change): $RUN_URL. While it is red, that job's alerts open or close no issue, so check the site and the open issues by hand. Follow runbooks/pages-deploy-failed.md (Detect)."
+          else
+            gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
+          fi
+
   recover-on-success:
     if: always() && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.build.result == 'success' && needs.deploy.result == 'success'
     needs: [build, deploy]
@@ -373,4 +404,27 @@ jobs:
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: no records were quarantined; every record in data/ validated ($RUN_URL). Closing automatically."
+          done
+
+  recover-alert-failure:
+    # The other half of #235: an alert issue left open suppresses the next
+    # alert of its class, so the alert-job failure issue needs its own
+    # recovery. It needs the same jobs as alert-on-alert-failure and may
+    # close their issue only when none of them failed.
+    if: always() && !contains(needs.*.result, 'failure') && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: [alert-on-failure, alert-on-stale, alert-on-silent-hives, alert-on-pricing-drift, alert-on-hive-ports-drift, alert-on-quarantine, recover-on-success, recover-stale, recover-silent-hives, recover-pricing-drift, recover-hive-ports-drift, recover-quarantine]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close alert issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="pages: an alert job failed"
+          for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
+            gh issue close "$n" --comment "Recovered: no alert or recover job of the pages run failed ($RUN_URL). Closing automatically."
           done
