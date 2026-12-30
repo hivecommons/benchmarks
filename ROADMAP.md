@@ -1,0 +1,89 @@
+# Roadmap
+
+Where this repository goes next. It sets no dates. It exists so a prospective
+publisher can tell whether the schema is stable enough to build an exporter
+against, and so a metric or feature proposal gets a quick answer. What is
+measured and how is in [METHODOLOGY.md](METHODOLOGY.md); how to publish is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Now: operations
+
+The site and the pipeline work; what is in flight is operations and CI hygiene:
+
+- Pin the CI PyPI build dependencies (#193, #196).
+- Surface hives the hub knows about that have never published a record, so a
+  broken-from-day-one export is not silent (#199, #204).
+
+The pricing-drift alert runbook link (#198) landed in #203.
+
+## Next
+
+### A non-Hive producer path
+
+The only publishers today are Hive spokes, while the README invites Project
+Bluefin and one-off contributors without saying what they must implement. The
+path is the one the sample records already use, and needs no new code in this
+repository:
+
+1. Emit records conforming to
+   [`schema/result.schema.json`](schema/result.schema.json). The minimum record
+   is the schema's required set: `schema_version`, `id`, `published_at`,
+   `source`, `agent.name` with `agent.harness`, `model.provider` with
+   `model.name`, `sandbox_runtime`, `task.kind`, `outcome.pr_opened`. Mint a
+   stable anonymous `source.hive_id` (the salted-hash scheme in
+   GOVERNANCE.md §5, salted with your own producer id) so your months link,
+   state your producer's version in `source.hive_version`, and name your
+   exporter in `source.exporter`.
+2. Validate before pushing:
+   `python3 scripts/validate.py schema/result.schema.json <records.json>`
+   (fail-closed), then `scripts/build-index.sh`.
+3. Publish by PR to `data/<org>/<yyyy-mm>/` or through the
+   [Submit a result](https://github.com/hivecommons/benchmarks/issues/new?template=submit-result.yml)
+   issue.
+
+Schema stability promise: within a `schema_version`, changes are additive
+only. Anything breaking bumps `schema_version` under GOVERNANCE.md's 72 h lazy
+consensus and must keep `scripts/build-index.sh` passing on existing data, and
+old versions stay accepted (version `1` records still validate today). Build
+your exporter against that.
+
+### Cost: `reported` stays, estimates stay labelled
+
+`cost.basis = reported` (a billed figure the harness or gateway returned,
+e.g. OpenRouter or LiteLLM) is already in the schema and is the intended end
+state for cost per record; nothing on the hive side will synthesise one. It
+arrives when a publisher whose gateway returns billed figures exports records.
+Until then every dollar on the site is a list-price estimate, each cost figure
+keeps its attributed-vs-imputed coverage share, and the `fleet_model_median`
+imputation covers unattributed PRs. The cost leaderboard becomes bill-based
+only through this door, not by re-estimating.
+
+### A promotion criterion for stored-but-unranked task kinds
+
+Only the four canonical kinds are ranked; other kinds are stored and counted
+but never reach a leaderboard ([METHODOLOGY.md](METHODOLOGY.md) §1). Next
+decision: write the rule that promotes a stored kind (e.g. `triage`, `docs`)
+to a leaderboard, so "when does my kind get ranked" has an answer other than
+"ask". Likewise, cells below the minimum n (10 for rates, 30 for cost) stay
+*insufficient data* until real fleet volume clears them; nothing backfills
+them.
+
+## Not planned
+
+So proposals get a quick answer:
+
+- **A benchmark runner or new telemetry.** This repository publishes what
+  hives already collect and stays zero-infra: JSON in git, a `jq`/`python3`
+  index build, static Pages.
+- **Experimental (randomised-assignment) model comparisons.** The data is
+  observational; METHODOLOGY.md's caveats are permanent, not a gap to close.
+- **Duration-based cost estimates.** `wall_clock_s` is PR open→merge, not
+  agent runtime; no estimate will be derived from it.
+- **Synthetic or replay records on the default leaderboard.** They stay behind
+  the site's separate toggle ([METHODOLOGY.md](METHODOLOGY.md) §7).
+- **De-anonymisation.** No logins, prompts, transcripts, finding text or
+  private repo names, ever (GOVERNANCE.md); hive identity stays a salted hash.
+
+## Changing this page
+
+Update it in the pull request that finishes or reorders an item.
