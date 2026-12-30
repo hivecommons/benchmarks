@@ -32,7 +32,9 @@ Eight issues can open on their own. Each links the run that opened it:
   run of `pages` found records under `data/` that do not match
   `schema/result.schema.json` and excluded them from `data/index.json`
   (`alert-on-quarantine`). The site deployed with the valid remainder; the
-  issue lists each quarantined record as `<id>: <path>: <message>`. A repeat
+  issue lists each quarantined record as `<id>: <path>: <message>` — the
+  message names the schema constraint that failed, never the record's value
+  (#221), so read the record itself in `data/` by id. A repeat
   run comments the current list on the open issue. Pull request runs fail
   instead of quarantining. Go to [Triage](#triage).
 - `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or an hourly or
@@ -243,7 +245,7 @@ because that commit usually holds the cause.
 
 | Failing step | Usual cause | Next check |
 | --- | --- | --- |
-| Quarantine: `benchmarks: records quarantined from the index`, or `Build and validate index` on a pull request run, lines `<id>: <path>: <message>` | A record does not match `schema/result.schema.json`, e.g. a new field or value from a newer hive exporter. On `main` the build quarantined it and deployed the rest; on a PR it failed the check. | Find the file: `grep -rl '<id>' data/`. Check whether the schema or the publisher is wrong, then use Mitigate option 1 or 3; the quarantine clears on the next build once the records validate. |
+| Quarantine: `benchmarks: records quarantined from the index`, or `Build and validate index` on a pull request run, lines `<id>: <path>: <message>` | A record does not match `schema/result.schema.json`, e.g. a new field or value from a newer hive exporter. On `main` the build quarantined it and deployed the rest; on a PR it failed the check. The message names the failed constraint only — the record's value stays out of the log and the issue (#221). | Find the file: `grep -rl '<id>' data/`, and read the record there to see the value that failed. Check whether the schema or the publisher is wrong, then use Mitigate option 1 or 3; the quarantine clears on the next build once the records validate. |
 | `Build and validate index`, a record with no usable `id` (`?: <path>: <message>`, then `cannot be quarantined`) | The record fails validation and has no `id` to exclude it by, so the build fails rather than publish it unvalidated. | `grep -rl` for the record's other fields. Fix the publisher; a revert of the fleet commit holds no better here than anywhere else, so fix it at the source. |
 | `Build and validate index`, `duplicate ids: <count>`, then lines `<id>: <file> (hive_id=…, published_at=…)` | The same record id appears twice and the collapse rule in `data/README.md` (same id and same hive: latest `published_at` wins) does not cover it, e.g. two different `source.hive_id` values or no `hive_id`. | The log lists every copy of each duplicate id (first 500 ids) with its file, `source.hive_id` and `published_at` (`missing` when the record has none): compare them to see which hive or file produced the collision. |
 | `Build and validate index`, a traceback ending `<file>: not valid JSON` | That file under `data/` is not valid JSON. | Run `jq empty <file>`, then fix it at the publisher or revert the commit that added it. |

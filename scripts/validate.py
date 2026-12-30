@@ -12,13 +12,12 @@ one schema-skewed record no longer stops publication for every hive. A record
 that fails and has no usable id cannot be excluded, so it still fails the
 build rather than be published unvalidated.
 
-Error messages are built by describe_error(): they describe the failure from
-the schema side (validator keyword and constraint) and never echo the failing
-record's value. The lines this prints reach the public CI log, and via
-scripts/build-index.sh's `quarantined` step output the public
-`benchmarks: records quarantined from the index` alert issue — a record is
-quarantined precisely because it failed validation, including the consent
-rule, so its raw values must not be published there (#221).
+Error lines and quarantine messages describe the constraint that failed, never
+the record's value (#221): jsonschema's own messages embed the failing value
+verbatim — for the consent rules the whole `task`/`source` object, un-consented
+repo name included — and these lines reach the public CI log and the
+alert-on-quarantine issue. Triage finds the record itself by id in data/
+(runbooks/pages-deploy-failed.md).
 """
 import datetime as dt
 import json
@@ -57,68 +56,66 @@ def format_checker():
     return checker
 
 
-# Cap on a rendered error description. The descriptions only contain schema
-# data (keyword, constraint), which the schema file already publishes, so
-# this is a backstop against a pathological schema, not a privacy measure.
-_MAX_DESCRIPTION = 300
-
-# Composite keywords: rendered without the constraint, because their
-# validator_value is a list of whole subschemas.
-_ALTERNATIVES = {
-    "anyOf": "any of the schema's alternatives",
-    "oneOf": "exactly one of the schema's alternatives",
-    "allOf": "all of the schema's constraints",
-}
-
-# Numeric/size bounds: rendered as keyword=value, both from the schema.
-_BOUNDS = frozenset((
-    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
-    "minLength", "maxLength", "minItems", "maxItems",
-    "minProperties", "maxProperties", "multipleOf",
-))
+def _show(constraint):
+    """Render a schema-side constraint (never record data) for a message."""
+    if isinstance(constraint, str):
+        return repr(constraint)
+    return json.dumps(constraint, sort_keys=True, default=str)
 
 
-def describe_error(err):
-    """Render a jsonschema error without the record's value.
+def error_message(err):
+    """A value-free rendering of a jsonschema validation error (#221).
 
-    jsonschema's own err.message embeds the failing instance value verbatim
-    (for an object or array parent, the whole subtree), and unbounded in
-    length. Those messages feed the public CI log and the quarantine alert
-    issue, so a record withheld for naming a repo without consent would have
-    that name echoed into both (#221). Describe the failure from the schema
-    side instead: the validator keyword and its constraint, which the schema
-    file already publishes. Never render err.instance or err.message.
+    err.message interpolates the failing instance value — for the consent
+    rules that is the entire task/source object, un-consented repo name
+    included — and the lines built from it are printed to the CI log and
+    carried into the alert-on-quarantine issue. Render from the validator
+    keyword and the schema-side constraint instead: the schema is public,
+    the record is not. Each branch names only schema-side parts; the
+    fallback trusts no message jsonschema formatted for us.
     """
-    kind, constraint = err.validator, err.validator_value
-    if kind == "required":
-        # validator_value is the schema's full required list; the missing
-        # names are the ones the parent object lacks (membership check only).
-        parent = err.instance if isinstance(err.instance, dict) else {}
-        missing = sorted(p for p in constraint if isinstance(p, str) and p not in parent)
-        if missing:
-            return f"missing required property: {', '.join(missing)}"
-        return "missing a required property"
-    if kind in _ALTERNATIVES:
-        return f"value is not valid under {_ALTERNATIVES[kind]}"
-    if kind in _BOUNDS:
-        return f"value violates the schema bound {kind}={json.dumps(constraint)}"
-    if kind == "pattern":
-        return f"value does not match the schema pattern {json.dumps(constraint)}"
-    if kind == "format":
-        return f"value is not a valid {constraint}"
-    if kind == "type":
-        names = constraint if isinstance(constraint, str) else " or ".join(constraint)
-        return f"value is not of type {names}"
-    if kind == "enum":
-        return "value is not one of the schema's allowed values"
-    if kind == "const":
-        return "value does not equal the schema's constant"
-    if kind == "not":
-        return f"value matches a shape the schema forbids here (must not match {json.dumps(constraint)})"
-    if kind == "additionalProperties":
+    keyword, constraint = err.validator, err.validator_value
+    if keyword == "required":
+        present = err.instance.keys() if isinstance(err.instance, dict) else ()
+        missing = [name for name in constraint if name not in present]
+        return "is missing required property " + ", ".join(repr(n) for n in missing)
+    if keyword == "enum":
+        return "is not one of the allowed values " + _show(constraint)
+    if keyword == "const":
+        return "is not the required value " + _show(constraint)
+    if keyword == "pattern":
+        return "does not match the required pattern " + _show(constraint)
+    if keyword == "format":
+        return "is not a valid " + _show(constraint)
+    if keyword == "type":
+        return "is not of type " + _show(constraint)
+    if keyword == "minLength":
+        return f"is shorter than {constraint} characters"
+    if keyword == "maxLength":
+        return f"is longer than {constraint} characters"
+    if keyword == "minimum":
+        return f"is less than {constraint}"
+    if keyword == "maximum":
+        return f"is greater than {constraint}"
+    if keyword == "anyOf":
+        return "does not match any allowed form"
+    if keyword == "oneOf":
+        return "does not match exactly one allowed form"
+    if keyword == "not":
+        # The consent rules land here (task carrying repo without
+        # repo_consent, source carrying org without it); say what the schema
+        # withholds when the forbidden subschema is that simple shape.
+        if (isinstance(constraint, dict) and set(constraint) == {"required"}
+                and isinstance(constraint["required"], list)):
+            names = ", ".join(repr(n) for n in constraint["required"])
+            return f"must not carry {names} here (the schema withholds it without consent)"
+        return "is not allowed here (must not satisfy " + _show(constraint) + ")"
+    if keyword == "additionalProperties":
         # The unexpected property names come from the record, so name none.
-        return "value has a property the schema does not allow"
-    return f"value fails the schema's {kind} constraint"
+        return "has properties the schema does not allow"
+    if keyword is None:
+        return "failed validation"
+    return "failed the " + _show(keyword) + " constraint"
 
 
 def main() -> int:
@@ -152,21 +149,20 @@ def main() -> int:
         rid = rec.get("id")
         usable = isinstance(rid, str) and bool(rid)
         entry = {"id": rid, "errors": []} if usable else None
-        seen = set()
+        seen = set()  # (path, message) pairs already reported for this record
         for err in errors:
             loc = "/".join(str(p) for p in err.path) or "<root>"
-            # Value-free by construction (see describe_error): these lines
-            # reach the public log and the quarantine alert issue (#221).
-            message = describe_error(err)[:_MAX_DESCRIPTION]
-            # jsonschema reports one error per missing required property; the
-            # schema-side rendering names them all at once, so drop repeats.
-            if (loc, message) in seen:
+            msg = error_message(err)
+            # jsonschema emits one error per missing property while the
+            # value-free rendering names the whole missing set, so identical
+            # lines carry nothing further; report each distinct line once.
+            if (loc, msg) in seen:
                 continue
-            seen.add((loc, message))
+            seen.add((loc, msg))
             bad += 1
-            print(f"{rid if usable else '?'}: {loc}: {message}", file=sys.stderr)
+            print(f"{rid if usable else '?'}: {loc}: {msg}", file=sys.stderr)
             if entry is not None:
-                entry["errors"].append({"path": loc, "message": message})
+                entry["errors"].append({"path": loc, "message": msg})
         if entry is not None:
             quarantined.append(entry)
         elif quarantine_path is not None:

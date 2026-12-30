@@ -340,6 +340,15 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         flat = " ".join(bullet.split())
         self.assertIn("`<id>: <path>: <message>`", flat)
         self.assertIn("Pull request runs fail instead of quarantining", flat)
+        # #221: the message names the constraint that failed, never the
+        # record's value — the runbook must say so, and validate.py must
+        # render it that way (pinned in test_validate.py) instead of passing
+        # jsonschema's err.message through, which embeds the value verbatim.
+        self.assertIn("never the record's value", flat)
+        triage = self.runbook.split("## Triage", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("the record's value stays out of the log and the issue", triage)
+        validator = read(os.path.join(REPO, "scripts", "validate.py"))
+        self.assertIn("error_message(err)", validator)
         builder = read(os.path.join(REPO, "scripts", "build-index.sh"))
         self.assertIn("FAIL_ON_QUARANTINE", builder)
         self.assertIn("--quarantine", builder)
