@@ -14,6 +14,14 @@
 ## Checks and conventions
 
 * Sign off commits (DCO): `git commit -s`.
+* Commit messages must not credit an AI tool: no `Co-authored-by:`, `Assisted-by:` or
+  `Generated-by:` trailer naming one, and no footer line that only credits one ("Generated
+  with <tool>" and the like). The `ai-credit` job (`No AI credit lines in commits`) fails a
+  pull request whose own commits carry such a line, because a squash merge would copy it onto
+  `main`, where it can no longer be removed; the check's log names the commit and prints the
+  commands that remove the line, so remove it and keep your sign-off. `Co-authored-by:` lines
+  for people and the hive's own agent footer are fine. The rules live in the shared reusable
+  workflow pinned in [`.github/workflows/ai-credit-check.yml`](.github/workflows/ai-credit-check.yml).
 * Data PRs: add files under `data/<org>/<yyyy-mm>/`, run `scripts/build-index.sh`, confirm it
   passes, and tick the privacy checklist in the PR template. Records the build reports as
   quarantined (schema-invalid) are excluded from the index; on a PR the build fails instead
