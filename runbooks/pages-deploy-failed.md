@@ -49,8 +49,13 @@ Eight issues can open on their own. Each links the run that opened it:
   found at least one real hive whose own newest record is more than 14 days
   old and that has been out of contact (no record, no check-in with the hub)
   for no more than 30 days, while the fleet as a whole may still be fresh (`alert-on-silent-hives`). The
-  run's `Per-hive freshness` step lists the hive ids and ages. This is the
-  one hive silent case below.
+  run's `Per-hive freshness` step lists the silent hive ids and ages. This is the
+  one hive silent case below. The same issue opens for a hive the hub knows
+  that has never had a record in the index: the step counts them under
+  `never published:` but withholds their ids, because a hive that never
+  published may have opted out and never agreed to appear in this
+  repository's public run log. That is the one hive never published case
+  below, which names them in a local run.
 - `benchmarks: live site failed verification`: the hourly `live-verify` workflow
   could not fetch the served `https://hivecommons.dev/benchmarks/data/index.json`,
   found its `generated_at` older than 26h, found a `source_commit` that is not
@@ -174,6 +179,37 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   should still be publishing at that check. If it should still be publishing
   and upgrading does not clear it, its hub spoke or exporter is broken: file
   that in hivecommons/hive with the hive id and its last `published_at`.
+- One hive never published: the index lists only hives with a record, so a
+  hive whose export broke before its first one has no row to go stale. The
+  `--per-hive --hub-status` command above compares the hub's `hives` (record
+  counts) and `last_contact` with the index and counts each hive the index
+  lacks. The nightly run's step log, and the command as written above, print
+  the count only: a hive that never published may have opted out, so it never
+  agreed to appear in this repository, and its id is kept out of the public
+  run log. To see which hives they are, re-run the same command locally with
+  `--name-unpublished`, after saving the hub's status as above:
+  `python3 scripts/check-freshness.py --per-hive --hub-status
+  /tmp/hub-status.json --name-unpublished`. That output, and the sections
+  below, are for the maintainer's machine, not for a PR or an issue. Under
+  `never published:` (exits 1) the hub heard from the hive within
+  the last 30 days, and `hub_records` says where to look:
+  - `hub_records` above 0: the hub accepted records the index does not have.
+    A hive's first batch takes up to about two hours to arrive, so re-run
+    first. Then check whether
+    `benchmarks: records quarantined from the index` lists its records, and
+    whether the hub publishes (`last_error`, `pending_files` and `enabled` in
+    the saved status).
+  - `hub_records=0`: the hive checked in, then went more than 14 days without
+    a check-in or a record. Its export broke, it was wound down, or it opted
+    out. Ask the owner and check its `/api/status` as for a silent hive.
+
+  Under `never published, not alerted:` are hives still checking in with
+  nothing to publish yet (idle), out of contact for more than 30 days, or with
+  `last_contact=unknown`. A hive the hub counts at 0 records in `hives` had
+  its records removed ([data-takedown.md](data-takedown.md)) and is not
+  listed. The check cannot see a spoke that never got a single batch accepted:
+  the hub's status does not name it, so check a new hive's own `/api/status`
+  (`benchmarks.last_error`) when it is onboarded.
 
 Recent workflow runs:
 
@@ -355,7 +391,7 @@ linking the recovering run:
 - `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
   run finds no silent hive: each one is publishing again, idle but in contact
   with the hub, or dormant after more than 30 days with no record and no
-  check-in (`--dormant-days`). Dormancy is the check's own wind-down determination, and
+  check-in (`--dormant-days`), and no never-published hive is alerted. Dormancy is the check's own wind-down determination, and
   where a consent-opted-out hive that is not in contact with the hub ends up,
   because it publishes no org or repo name its owner could be addressed by.
 
@@ -365,8 +401,10 @@ issue instead of opening a duplicate, so check the comments for a second,
 different outage. The quarantine issue comments the current quarantine list,
 not just the run URL, so its newest comment is the up-to-date set of excluded
 records. Two cases get no repeat comments: the silent-hives issue
-(read the newest nightly run's `Per-hive freshness` step) and the issues
-`live-verify` opens for the served site (read the newest `live-verify` run).
+(read the newest nightly run's `Per-hive freshness` step, which lists the
+silent hives and counts the never-published ones without naming them) and the
+issues `live-verify` opens for the served site (read the newest `live-verify`
+run).
 
 The hourly `live-verify` workflow closes its own two: `benchmarks: live-verify run failed`
 once a run completes again, and `benchmarks: live site failed verification` once

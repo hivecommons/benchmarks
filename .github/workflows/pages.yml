@@ -176,7 +176,7 @@ jobs:
             | jq --arg t "$title" '[.[] | select(.title == $t)] | length')
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" \
-              --body "At least one hive's newest record is more than 14 days old and the hive has not checked in with the hub, while the fleet as a whole is still publishing ($RUN_URL, step Per-hive freshness lists the hive ids and ages). The alert covers a hive's first 30 days out of contact; after that it is listed as dormant. Its leaderboard rows are frozen at its last month. Follow runbooks/pages-deploy-failed.md (Detect: one hive silent) to tell an idle hive, a broken export and a wind-down apart."
+              --body "At least one hive's newest record is more than 14 days old and the hive has not checked in with the hub, or a hive the hub knows has never had a record in the index, while the fleet as a whole is still publishing ($RUN_URL, step Per-hive freshness lists the hive ids and ages). The alert covers a hive's first 30 days out of contact; after that it is listed as dormant. A silent hive's leaderboard rows are frozen at its last month; a never-published hive has none. Follow runbooks/pages-deploy-failed.md (Detect: one hive silent, one hive never published) to tell an idle hive, a broken export and a wind-down apart."
           fi
 
   alert-on-pricing-drift:
@@ -315,7 +315,7 @@ jobs:
           title="benchmarks: a hive has not published in 14d"
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
-            gh issue close "$n" --comment "Recovered: no hive is silent any more; each one is publishing again, idle but in contact with the hub, or dormant after 30 days with no record and no check-in ($RUN_URL, step Per-hive freshness). Closing automatically."
+            gh issue close "$n" --comment "Recovered: no hive is silent any more; each one is publishing again, idle but in contact with the hub, or dormant after 30 days with no record and no check-in, and no never-published hive is alerted ($RUN_URL, step Per-hive freshness). Closing automatically."
           done
 
   recover-pricing-drift:

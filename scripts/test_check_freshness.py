@@ -244,6 +244,81 @@ class CheckHivesTest(unittest.TestCase):
         for index in ({}, {"hives": []}):
             self.assertTrue(cf.check_hives(index, 14, 90, NOW)[0])
 
+    def never(self, contacts, counts=None, hives=None, name=False):
+        index = {"hives": [hive("a", "2026-12-07T10:00:00Z")] if hives is None else hives}
+        return cf.check_hives(index, cf.DEFAULT_MAX_SILENT_DAYS, cf.DEFAULT_DORMANT_DAYS, NOW,
+                              contacts, counts, name_unpublished=name)
+
+    def test_never_published_hive_that_stopped_checking_in_fails(self):
+        # #199: not in index.hives[], so nothing else can report it
+        ok, msg = self.never({"a": "2026-12-07", "new": "2026-11-20"}, {"a": 3})
+        self.assertFalse(ok)
+        self.assertTrue(msg.startswith("silent: 0 of 1 hives"), msg)
+        self.assertIn("; 1 more known to the hub have never published (1 alerted)", msg)
+        self.assertIn("\nnever published: 1 known to the hub, 1 alerted", msg)
+        ok, msg = self.never({"a": "2026-12-07", "new": "2026-11-20"}, {"a": 3}, name=True)
+        self.assertIn("\nnever published:\n  new hub_records=0 last_contact=2026-11-20", msg)
+
+    def test_never_published_ids_stay_out_of_the_public_log(self):
+        # the nightly workflow log is public, and a hive that never published
+        # may have opted out: counts only, ids behind a local-run flag
+        contacts = {"a": "2026-12-07", "hid1": "2026-11-20"}
+        counts = {"a": 3, "hid1": 7, "hid2": 5, "gone": 0}
+        ok, msg = self.never(contacts, counts)
+        self.assertFalse(ok)
+        self.assertIn("never published: 2 known to the hub, 1 alerted", msg)
+        self.assertIn("--name-unpublished", msg)
+        for hid in ("hid1", "hid2", "gone"):
+            self.assertNotIn(hid, msg)
+        ok, named = self.never(contacts, counts, name=True)
+        self.assertFalse(ok)
+        self.assertIn("  hid1 hub_records=7 last_contact=2026-11-20", named)
+        self.assertIn("  hid2 hub_records=5 last_contact=unknown", named)
+        self.assertNotIn("gone", named)
+
+    def test_never_published_boundaries(self):
+        # a last_contact date reads as 00:00Z; NOW is 12:00Z
+        for day, want_ok in (("2026-12-07", True), ("2026-11-24", True),     # 13.5d: idle
+                             ("2026-11-23", False), ("2026-11-08", False),   # 14.5d, 29.5d
+                             ("2026-11-07", True)):                          # 30.5d: past dormancy
+            ok, msg = self.never({"new": day})
+            self.assertEqual(ok, want_ok, day)
+            ok, named = self.never({"new": day}, name=True)
+            self.assertIn("never published, not alerted:\n  new " if want_ok else "never published:\n  new ", named)
+
+    def test_hub_records_missing_from_index_fail_even_in_contact(self):
+        ok, msg = self.never({"new": "2026-12-07"}, {"new": 5})
+        self.assertFalse(ok)
+        self.assertIn("never published: 1 known to the hub, 1 alerted", msg)
+        self.assertNotIn("hub_records", msg)
+        ok, msg = self.never({"new": "2026-12-07"}, {"new": 5}, name=True)
+        self.assertIn("never published:\n  new hub_records=5 last_contact=2026-12-07", msg)
+        # but a stale entry the hub still lists cannot alert forever
+        ok, msg = self.never({"new": "2026-10-01"}, {"new": 5})
+        self.assertTrue(ok, msg)
+        self.assertIn("never published, not alerted: 1 known to the hub, 0 alerted", msg)
+        ok, msg = self.never({"new": "2026-10-01"}, {"new": 5}, name=True)
+        self.assertIn("never published, not alerted:\n  new hub_records=5", msg)
+
+    def test_never_published_without_usable_contact_is_listed_only(self):
+        for contacts in (None, {}, {"new": "today"}, {"new": "2026-12-09"}):
+            ok, msg = self.never(contacts, {"new": 5})
+            self.assertTrue(ok, msg)
+            self.assertIn("never published, not alerted: 1 known to the hub, 0 alerted", msg)
+            ok, msg = self.never(contacts, {"new": 5}, name=True)
+            self.assertIn("never published, not alerted:\n  new hub_records=5 last_contact=unknown", msg)
+
+    def test_hive_whose_records_were_taken_down_is_not_never_published(self):
+        ok, msg = self.never({"gone": "2026-11-20"}, {"gone": 0})
+        self.assertTrue(ok, msg)
+        self.assertNotIn("gone", msg)
+
+    def test_indexed_hives_are_not_never_published(self):
+        hives = [hive("a", "2026-12-07T10:00:00Z"), hive("s", "2026-12-07T10:00:00Z", synthetic=True)]
+        ok, msg = self.never({"a": "2026-12-07", "s": "2026-11-20"}, {"a": 3, "s": 1}, hives)
+        self.assertTrue(ok, msg)
+        self.assertNotIn("never published", msg)
+
 
 class MainTest(unittest.TestCase):
     def run_main(self, index, *flags):
@@ -316,6 +391,20 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(rc, want, body)
                 # only a response without a last_contact map is reported as unavailable
                 self.assertEqual("hub status unavailable" in out + err, "last_contact" not in body, body)
+            quiet = (now - dt.timedelta(days=20)).strftime("%Y-%m-%d")
+            for status, want in (({"hives": {"b": 3}, "last_contact": {"b": now.strftime("%Y-%m-%d"), "new": quiet}}, 1),
+                                 ({"hives": {"b": 3, "new": 2}, "last_contact": {"b": now.strftime("%Y-%m-%d")}}, 0),
+                                 ({"hives": [], "last_contact": {"b": now.strftime("%Y-%m-%d")}}, 0)):
+                with open(path, "w") as f:
+                    json.dump(status, f)
+                rc, out, err = self.run_main(index, "--per-hive", "--hub-status", path)
+                self.assertEqual(rc, want, status)
+                self.assertEqual("never published" in out + err, "new" in json.dumps(status), status)
+                # the workflow log is public: counts only, no hive ids
+                self.assertNotIn("new ", out + err, status)
+                rc, out, err = self.run_main(index, "--per-hive", "--hub-status", path, "--name-unpublished")
+                self.assertEqual(rc, want, status)
+                self.assertEqual("  new " in out + err, "new" in json.dumps(status), status)
             rc, _, err = self.run_main(index, "--per-hive")  # not asked for, so nothing to report
             self.assertNotIn("hub status unavailable", err)
 

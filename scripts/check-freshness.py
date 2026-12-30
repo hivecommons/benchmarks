@@ -38,18 +38,44 @@ file, or while the hub or a hive is too old to report last_contact, the hive
 is never idle: unknown is never read as healthy, and its clock runs from its
 newest record alone.
 
+index.hives[] holds only hives with a published record, so a hive whose export
+was broken from day one is not in it. --hub-status names such hives: every
+hive in the response's hives (record counts) or last_contact that is absent
+from the index is listed as "never published". It exits 1, like a silent hive,
+when the hub last heard from it no longer than --dormant-days ago and either
+  - the hub holds records for it, so they are lost between hub and index, or
+  - it has not checked in for --max-silent-days: it reached the hub, then
+    stopped before its first record.
+A hive that still checks in and has no records at the hub is listed only: the
+hub counts an empty batch as contact, and a spoke sends one only when its
+evidence is readable and holds nothing new, so it is idle, and failing on it
+would alert every night without end. Neither can a hive with no usable
+last_contact fail, as nothing would ever end that alert. A hive the hub counts
+at 0 records had some and they were removed (runbooks/data-takedown.md), so it
+is not listed. A spoke that never got one batch accepted is unknown to the hub
+endpoint too, and cannot be seen from here.
+
+The nightly workflow runs this check in a public repository's log, and a hive
+that never published never agreed to appear in it: it may have opted out. The
+ids of never-published hives are therefore withheld from the output, which
+counts them only; --name-unpublished lists them, for a local run against a
+saved hub status (runbooks/pages-deploy-failed.md, one hive never published).
+
 published_at is stamped by the spoke's own clock. A time more than an hour
 ahead of now is not evidence of a recent record: the fleet check falls back to
 the other real hives, and --per-hive reads the hive as quiet.
 
 Usage: check-freshness.py [--max-age-hours N] [index.json]
-       check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [index.json]
+       check-freshness.py --per-hive [--max-silent-days N] [--dormant-days N] [--hub-status FILE] [--name-unpublished] [index.json]
 
 Stdlib only. Prints the status line first; --per-hive adds one line per
 silent, idle or dormant hive with its latest_published_at, age and — where the
 hive publishes consented repo names (index.hives[].repos, build-index.py) —
 the repos it last worked on, so an org member can recognize the hive and
-cross-check those repos' activity. When --hub-status is given but its file
+cross-check those repos' activity. Never-published hives are counted only —
+their ids stay out of this log, which the nightly workflow makes public —
+unless --name-unpublished (a local run) lists each with its hub record count
+and last contact. When --hub-status is given but its file
 has no readable last_contact, a ::warning::hub status unavailable line is
 appended after the status line: no hive can be listed as idle.
 """
@@ -102,14 +128,21 @@ def check(index, max_age_h, now):
     return status == "fresh", f"{status}: latest_published_at={latest} age_h={age_h:.1f} max_age_h={max_age_h:g}{note}"
 
 
-def load_contacts(path):
-    """Return the hub's {hive_id: YYYY-MM-DD} last_contact map, or None when unavailable."""
+def load_hub_status(path):
+    """Return the hub's ({hive_id: YYYY-MM-DD} last_contact, {hive_id: record count} hives).
+
+    Either is None when unavailable.
+    """
     try:
         with open(path) as f:
-            contacts = json.load(f).get("last_contact")
-    except (OSError, ValueError, AttributeError):
-        contacts = None
-    return contacts if isinstance(contacts, dict) else None
+            status = json.load(f)
+    except (OSError, ValueError):
+        status = None
+    if not isinstance(status, dict):
+        return None, None
+    contacts, counts = status.get("last_contact"), status.get("hives")
+    return (contacts if isinstance(contacts, dict) else None,
+            counts if isinstance(counts, dict) else None)
 
 
 def contact_age_days(day, now):
@@ -126,10 +159,37 @@ def contact_age_days(day, now):
     return age_d if age_d >= 0 else None
 
 
-def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
-    """Return (ok, message) for the per-hive check; message is multi-line."""
+def never_published(index, max_silent_d, dormant_d, now, contacts, counts):
+    """Return (alerted, listed) lines for hives the hub knows and the index lacks."""
+    indexed = {h.get("hive_id") for h in index.get("hives") or []}
+    alerted, listed = [], []
+    for hid in sorted((set(contacts) | set(counts)) - indexed):
+        records = counts.get(hid)
+        if records == 0:  # had records, all removed: a takedown, not a broken export
+            continue
+        contact_d = contact_age_days(contacts.get(hid), now)
+        line = f"  {hid} hub_records={records or 0}"
+        if contact_d is None:
+            listed.append(line + " last_contact=unknown")
+            continue
+        line += f" last_contact={contacts[hid]}"
+        if contact_d <= dormant_d and (records or contact_d > max_silent_d):
+            alerted.append(line)
+        else:
+            listed.append(line)
+    return alerted, listed
+
+
+def check_hives(index, max_silent_d, dormant_d, now, contacts=None, counts=None,
+                name_unpublished=False):
+    """Return (ok, message) for the per-hive check; message is multi-line.
+
+    The ids of never-published hives appear only when name_unpublished is
+    True: the nightly workflow prints this output in a public log, and a hive
+    that never published never agreed to appear in it.
+    """
     silent, idle, dormant, fresh = [], [], [], 0
-    contacts = contacts or {}
+    contacts, counts = contacts or {}, counts or {}
     for h in index.get("hives") or []:
         if h.get("synthetic"):
             continue
@@ -166,18 +226,40 @@ def check_hives(index, max_silent_d, dormant_d, now, contacts=None):
         else:
             dormant.append(line)
     total = fresh + len(silent) + len(idle) + len(dormant)
-    status = "silent" if silent else "fresh"
+    unpublished, unpublished_ok = never_published(index, max_silent_d, dormant_d, now, contacts, counts)
+    ok = not silent and not unpublished
+    status = "fresh" if ok else "silent"
     head = (f"{status}: {len(silent)} of {total} hives have not published in {max_silent_d:g}d "
             f"(dormant, not alerted: {len(dormant)} out of contact past {dormant_d:g}d; "
             f"idle, not alerted: {len(idle)} still in contact with the hub)")
+    if unpublished or unpublished_ok:
+        head += (f"; {len(unpublished) + len(unpublished_ok)} more known to the hub have never published "
+                 f"({len(unpublished)} alerted)")
     lines = [head]
     if silent:
         lines += ["silent:"] + silent
+    if unpublished and name_unpublished:
+        lines += ["never published:"] + unpublished
+    if unpublished and not name_unpublished:
+        # counts only: the workflow log is public, and a hive that never
+        # published may have opted out of ever appearing in it
+        lines.append(f"never published: {len(unpublished) + len(unpublished_ok)} known to the hub, "
+                     f"{len(unpublished)} alerted (hive ids withheld: this log is public and a hive "
+                     "that never published may have opted out; run locally with "
+                     "--name-unpublished to list them)")
     if idle:
         lines += ["idle:"] + idle
     if dormant:
         lines += ["dormant:"] + dormant
-    return not silent, "\n".join(lines)
+    if unpublished_ok:
+        if name_unpublished:
+            lines += ["never published, not alerted:"] + unpublished_ok
+        elif not unpublished:
+            # the alerted branch above already printed the combined count
+            lines.append(f"never published, not alerted: {len(unpublished_ok)} known to the hub, "
+                         "0 alerted (hive ids withheld from this public log; run locally with "
+                         "--name-unpublished to list them)")
+    return ok, "\n".join(lines)
 
 
 def main(argv=None):
@@ -187,7 +269,12 @@ def main(argv=None):
     ap.add_argument("--max-silent-days", type=float, default=DEFAULT_MAX_SILENT_DAYS)
     ap.add_argument("--dormant-days", type=float, default=DEFAULT_DORMANT_DAYS,
                     help="a hive with no record and no hub check-in for longer than this is dormant, not silent")
-    ap.add_argument("--hub-status", help="saved GET /api/hub/benchmarks response; hives in contact with the hub are idle, not silent")
+    ap.add_argument("--hub-status", help="saved GET /api/hub/benchmarks response; hives in contact with the hub are idle, not silent, "
+                         "and hives missing from the index are reported as never published")
+    ap.add_argument("--name-unpublished", action="store_true",
+                    help="with --per-hive, list the hive ids of never-published hives; meant for a local "
+                         "run, since the nightly workflow log is public and a hive that never published "
+                         "may have opted out of appearing in it")
     ap.add_argument("index", nargs="?", default="data/index.json")
     args = ap.parse_args(argv)
     if args.per_hive and args.dormant_days < args.max_silent_days:
@@ -196,8 +283,9 @@ def main(argv=None):
         index = json.load(f)
     now = dt.datetime.now(dt.timezone.utc)
     if args.per_hive:
-        contacts = load_contacts(args.hub_status) if args.hub_status else None
-        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now, contacts)
+        contacts, counts = load_hub_status(args.hub_status) if args.hub_status else (None, None)
+        ok, msg = check_hives(index, args.max_silent_days, args.dormant_days, now, contacts, counts,
+                              name_unpublished=args.name_unpublished)
         if args.hub_status and contacts is None:
             # otherwise a failed fetch reads exactly like hives that stopped checking in
             msg += ("\n::warning::hub status unavailable (no readable last_contact in --hub-status file): "
