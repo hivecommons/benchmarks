@@ -33,7 +33,9 @@
   `scripts/check-no-temp-artifacts.sh` (fails if temp or scratch artifacts are committed).
 * `python3 scripts/check-freshness.py` (after `scripts/build-index.sh`) exits 1 when the newest
   real fleet record in `data/index.json` is more than 24 hours old (`--max-age-hours` to change),
-  which means the hub has stopped publishing. See
+  which means the hub has stopped publishing. With `--per-hive` it checks each hive's own newest
+  record instead and exits 1 when a hive is silent — more than 14 days without a record and no
+  recent hub check-in (`--max-silent-days` to change the 14 days). See
   [runbooks/pages-deploy-failed.md](runbooks/pages-deploy-failed.md). The hourly `live-verify`
   workflow runs the same script against the served `index.json` and opens an issue on failure.
 * Repo names appear only for public repos (owners can opt out with `benchmarks.repo_consent: false`).

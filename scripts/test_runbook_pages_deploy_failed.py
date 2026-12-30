@@ -299,6 +299,28 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("quarantined it", mitigate)
         self.assertIn("no longer keeps `main` green", mitigate)
 
+    def test_silence_window_knobs_are_pinned_to_the_script(self):
+        # #215: the One-hive-silent case documented --dormant-days (the 30-day
+        # dormancy window) while stating the 14-day silence window as a fixed
+        # fact. Both knobs must stay documented side by side, name the
+        # constants the script defines, and --max-silent-days must carry
+        # help= so --help describes it like its siblings.
+        script = read(os.path.join(REPO, "scripts", "check-freshness.py"))
+        # The case is hard-wrapped prose; flatten it so a rewrap cannot
+        # strand a claim across lines (as the quarantine test does).
+        case = " ".join(self.detect.split("- One hive silent:", 1)[1]
+                        .split("\n- ", 1)[0].split())
+        for flag, const, days in (("--max-silent-days", "DEFAULT_MAX_SILENT_DAYS", "14"),
+                                  ("--dormant-days", "DEFAULT_DORMANT_DAYS", "30")):
+            self.assertIn('ap.add_argument("%s"' % flag, script)
+            self.assertIn("%s = " % const, script)
+            self.assertIn("`%s` changes the %s days" % (flag, days), case)
+            self.assertIn("default is `%s` in the script" % const, case)
+        # The flag's own argparse statement (up to the next add_argument)
+        # must describe the window: it was the only knob --help listed bare.
+        arg = script.split('ap.add_argument("--max-silent-days"', 1)[1]
+        self.assertIn("help=", arg.split("ap.add_argument(", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

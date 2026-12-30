@@ -123,7 +123,9 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   is listed as dormant and does not fail: the alert covers the window in
   which a broken export can still be told from a wind-down, and stops once
   there is nothing left to act on. `--dormant-days` changes the 30 days; the
-  default is `DEFAULT_DORMANT_DAYS` in the script. A dormant hive that
+  default is `DEFAULT_DORMANT_DAYS` in the script. `--max-silent-days`
+  changes the 14 days; the default is `DEFAULT_MAX_SILENT_DAYS` in the
+  script. A dormant hive that
   publishes or checks in again is fresh or idle again on the next run).
   Silent does not mean stopped. A hive publishes a record only when an agent
   opened or reviewed a PR, so a hive that is running but advisory-only,

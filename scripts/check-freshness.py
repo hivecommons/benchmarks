@@ -266,7 +266,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--max-age-hours", type=float, default=24.0)
     ap.add_argument("--per-hive", action="store_true", help="check each hive instead of the fleet aggregate")
-    ap.add_argument("--max-silent-days", type=float, default=DEFAULT_MAX_SILENT_DAYS)
+    ap.add_argument("--max-silent-days", type=float, default=DEFAULT_MAX_SILENT_DAYS,
+                    help="a hive whose newest record is older than this is quiet: idle when it is in contact with the hub, silent (alerting) when it is not")
     ap.add_argument("--dormant-days", type=float, default=DEFAULT_DORMANT_DAYS,
                     help="a hive with no record and no hub check-in for longer than this is dormant, not silent")
     ap.add_argument("--hub-status", help="saved GET /api/hub/benchmarks response; hives in contact with the hub are idle, not silent, "
