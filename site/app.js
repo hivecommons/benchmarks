@@ -209,7 +209,7 @@
     const tiles = [
       [fmtInt(t.n), "records in view"], [hives, "hives"], [models, "models"],
       [t.opened >= MIN_N ? fmtPct(t.merged / t.opened) : "insufficient data", `merged (${fmtInt(t.merged)}/${fmtInt(t.opened)} PRs)`],
-      [t.ci_n ? fmtPct(t.ci_green / t.ci_n) : "—", `CI green first try (n=${fmtInt(t.ci_n)})`],
+      [t.ci_n >= MIN_N ? fmtPct(t.ci_green / t.ci_n) : "insufficient data", `CI green first try (n=${fmtInt(t.ci_n)})`],
       [t.cost_n ? fmtUsd(t.cost_usd) : "—", `${EST} total cost (n=${fmtInt(t.cost_n)} with cost data)`],
       [t.costPerMerged != null && t.cost_merged >= MIN_N_COST ? fmtUsd(t.costPerMerged) : "insufficient data", `${EST} cost per merged PR (${fmtInt(t.cost_merged)} merged PRs with cost; needs ${MIN_N_COST})`],
       [t.n ? fmtPct((t.cost_basis_n.reported + t.cost_basis_n.tokens_x_pricing) / t.n) : "—", `records with PR-attributed cost; ${t.n ? fmtPct(t.cost_basis_n.fleet_model_median / t.n) : "—"} fleet-median imputed`],

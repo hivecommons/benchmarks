@@ -190,6 +190,9 @@ test("boot: the page renders from the index the pipeline builds", async () => {
   const mergeTile = statTile("merged \\(");
   if (total.opened >= app.MIN_N) assert.match(mergeTile, /^\d+%$/, "merge rate is hidden above its minimum n");
   else assert.equal(mergeTile, "insufficient data", `merge rate is shown with only ${total.opened} opened PRs`);
+  const ciTile = statTile("CI green first try");
+  if (total.ci_n >= app.MIN_N) assert.match(ciTile, /^\d+%$/, "CI green first try is hidden above its minimum n");
+  else assert.equal(ciTile, "insufficient data", `CI green first try is shown with only ${total.ci_n} records with CI`);
 
   // Filters were filled and the meta line carries the index's own numbers.
   assert.ok(el("f-harness").children.length > 0, "the harness filter has no options");
@@ -310,6 +313,7 @@ test("boot: the stats strip gates merge rate and cost per merged PR on minimum n
   const cell = (opened, costMerged) => ({
     ...index().cells.find((c) => c.role === "author" && !c.synthetic && c.canonical && rankable(c)),
     n: opened, opened, merged: opened, cost_merged: costMerged, cost_merged_usd: costMerged * 2,
+    ci_n: opened, ci_green: Math.floor(opened / 2),
   });
   const base = index();
   const thin = await boot("", { data: { ...base, cells: [cell(3, 5)] } });
@@ -321,9 +325,13 @@ test("boot: the stats strip gates merge rate and cost per merged PR on minimum n
   const atMin = await boot("", { data: { ...base, cells: [cell(10, 30)] } });
   assert.equal(tile(atMin.el, "cost per merged PR"), "$2.00", "cost per merged PR hidden at exactly its minimum n");
   assert.equal(tile(atMin.el, "merged \\("), "100%", "merge rate hidden at exactly its minimum n");
+  // CI green first try: the same boundary, with a 50% rate so it cannot pass for the merge tile's 100%.
+  assert.equal(tile(thin.el, "CI green first try"), "insufficient data", "CI green first try shown below the minimum n");
+  assert.equal(tile(atMin.el, "CI green first try"), "50%", "CI green first try hidden at exactly its minimum n");
   const full = await boot("", { data: { ...base, cells: [cell(40, 40)] } });
   assert.equal(tile(full.el, "cost per merged PR"), "$2.00");
   assert.equal(tile(full.el, "merged \\("), "100%");
+  assert.equal(tile(full.el, "CI green first try"), "50%");
 });
 
 test("boot: an index with only synthetic records explains how to see them", async () => {
