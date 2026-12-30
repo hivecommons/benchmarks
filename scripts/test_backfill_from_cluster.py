@@ -215,7 +215,9 @@ class BackfillFromClusterTest(unittest.TestCase):
         p = self.run_sh()   # same --work dir
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("ERROR mock-ctx/hive-hosted-alpha: convert-evidence.py failed", p.stderr)
-        self.assertIn(month, p.stderr)   # the converter's own stderr is shown
+        # the converter's own stderr is shown; it names the month file the way
+        # it received it, relative to the repo root the script cds to
+        self.assertIn(os.path.relpath(month, self.root), p.stderr)
         self.assertNotIn("done; run", p.stderr)
 
     def visibility(self, is_private, **extra):
