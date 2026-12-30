@@ -286,13 +286,28 @@ def convert(args):
         # holds only part of the month.
         merged = {}
         if os.path.exists(path):
-            with open(path) as f:
-                merged = {r["id"]: r for r in json.load(f)}
+            try:
+                with open(path) as f:
+                    merged = {r["id"]: r for r in json.load(f)}
+            except (ValueError, KeyError, TypeError) as e:
+                print(f"ERROR {path}: existing month file is not valid ({e.__class__.__name__}: {e}); "
+                      f"restore it with `git restore {path}` or delete it knowingly, then re-run",
+                      file=sys.stderr)
+                return 1
         merged.update((r["id"], r) for r in recs)
         out_recs = [merged[i] for i in sorted(merged)]
-        with open(path, "w") as f:
-            json.dump(out_recs, f, indent=None, separators=(",", ":"), sort_keys=True)
-            f.write("\n")
+        # Write to a sibling temp file and rename over the target, so an
+        # interrupted write cannot leave a truncated month file behind.
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump(out_recs, f, indent=None, separators=(",", ":"), sort_keys=True)
+                f.write("\n")
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
         written += len(recs)
     print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} written={written} months={len(by_month)}", file=sys.stderr)
     return 0

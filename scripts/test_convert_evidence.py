@@ -250,6 +250,57 @@ class ConvertTest(unittest.TestCase):
             statuses = sorted(r["outcome"]["ci_status_at_merge"] for r in partial.values())
             self.assertEqual(statuses, ["failure", "success"])
 
+    def _convert_in(self, d):
+        ev, out = os.path.join(d, "ev"), os.path.join(d, "out")
+        b = bundle()
+        p = os.path.join(ev, *b["repo"].split("/"), str(b["number"]))
+        os.makedirs(p, exist_ok=True)
+        with open(os.path.join(p, "a.json"), "w") as f:
+            json.dump(b, f)
+        args = types.SimpleNamespace(
+            evidence=ev, hive_id="hive-1", hive_version=None, cluster=None, public_repos=None,
+            out=out, since=None, sandbox_runtime="none", exporter="t", launch_cost=None)
+        return args, os.path.join(out, "2026-01.json")
+
+    def test_corrupt_month_file_fails_naming_the_file_and_is_left_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            args, path = self._convert_in(d)
+            ce.convert(args)
+            with open(path) as f:
+                good = f.read()
+            with open(path, "w") as f:
+                f.write(good[: len(good) // 2])
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = ce.convert(args)
+            self.assertEqual(rc, 1)
+            self.assertIn(path, err.getvalue())
+            with open(path) as f:
+                self.assertEqual(f.read(), good[: len(good) // 2])
+
+    def test_interrupted_write_keeps_existing_month_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            args, path = self._convert_in(d)
+            ce.convert(args)
+            with open(path) as f:
+                good = f.read()
+
+            def boom(obj, fp, **kw):
+                fp.write("[{")
+                raise OSError("disk full")
+
+            orig = ce.json.dump
+            ce.json.dump = boom
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(OSError):
+                        ce.convert(args)
+            finally:
+                ce.json.dump = orig
+            with open(path) as f:
+                self.assertEqual(f.read(), good)
+            self.assertEqual(os.listdir(os.path.dirname(path)), ["2026-01.json"])
+
     def test_ids_deterministic_across_runs(self):
         _, a = self.run_convert([bundle()])
         _, b = self.run_convert([bundle()])
