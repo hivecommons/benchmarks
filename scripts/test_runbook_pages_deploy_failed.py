@@ -169,17 +169,37 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                       job_body(self.pages_lines, "deploy"))
 
     def test_push_runs_never_check_freshness(self):
-        # Detect promises it; the freshness steps must really be schedule-only.
+        # Detect promises it for the `pages` workflow; the freshness steps must
+        # really be schedule-only.
         self.assertIn("push runs never check freshness", self.detect)
         build = job_body(self.pages_lines, "build")
         for step in ("Fleet records freshness", "Per-hive freshness"):
             self.assertIn("if: github.event_name == 'schedule'",
                           "\n".join(self.step_body(build, step)), step)
-        # Manual and pull request runs open no issue either: the failure alert
-        # runs on schedule or main pushes only.
+        # Manual and pull request runs of `pages` open no issue either: the
+        # failure alert runs on schedule or main pushes only.
         cond = [l for l in job_body(self.pages_lines, "alert-on-failure") if l.startswith("if:")]
         self.assertIn("github.event_name == 'schedule'", cond[0])
         self.assertIn("github.event_name == 'push'", cond[0])
+
+    def test_manual_live_verify_dispatch_opens_and_closes_issues(self):
+        # #214: Detect says a manually dispatched `live-verify` run opens the
+        # same issues as a scheduled one and closes them on a passing run,
+        # while the "manual runs open no issue" claim holds only for `pages`.
+        # Pin every half: the trigger, the un-gated report/recover jobs, the
+        # schedule-only alert-on-failure, and the scoped runbook sentence.
+        self.assertIn("workflow_dispatch:", "\n".join(self.live_lines))
+        for job in ("report", "recover"):
+            cond = [l for l in job_body(self.live_lines, job) if l.startswith("if:")]
+            self.assertTrue(cond, job)
+            self.assertNotIn("github.event_name", cond[0],
+                             "%s must stay un-gated: a manual dispatch opens and closes too" % job)
+        alert = [l for l in job_body(self.live_lines, "alert-on-failure") if l.startswith("if:")]
+        self.assertIn("github.event_name == 'schedule'", alert[0])
+        flat = " ".join(self.detect.split())
+        self.assertIn("In the `pages` workflow, manual and pull request runs open no issue", flat)
+        self.assertIn("a manually dispatched run opens the same issues as a scheduled one", flat)
+        self.assertIn("closes the same ones a scheduled pass closes", flat)
 
     def test_served_site_age_threshold_matches_the_workflow(self):
         # Detect says the served index is flagged "older than 26h"; the workflow

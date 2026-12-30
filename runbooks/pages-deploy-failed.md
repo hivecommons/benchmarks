@@ -35,8 +35,8 @@ Eight issues can open on their own. Each links the run that opened it:
   issue lists each quarantined record as `<id>: <path>: <message>`. A repeat
   run comments the current list on the open issue. Pull request runs fail
   instead of quarantining. Go to [Triage](#triage).
-- `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or the hourly
-  `live-verify` run found the newest real fleet record more than 24 hours old.
+- `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or an hourly or
+  manually dispatched `live-verify` run found the newest real fleet record more than 24 hours old.
   The hourly run reads the served index, so failing deploys raise this issue too,
   even though its body says the hub stopped publishing. If
   `pages: build or deploy failed`, `benchmarks: records quarantined from the
@@ -56,8 +56,8 @@ Eight issues can open on their own. Each links the run that opened it:
   published may have opted out and never agreed to appear in this
   repository's public run log. That is the one hive never published case
   below, which names them in a local run.
-- `benchmarks: live site failed verification`: the hourly `live-verify` workflow
-  could not fetch the served `https://hivecommons.dev/benchmarks/data/index.json`,
+- `benchmarks: live site failed verification`: an hourly or manually dispatched
+  `live-verify` run could not fetch the served `https://hivecommons.dev/benchmarks/data/index.json`,
   found its `generated_at` older than 26h, found a `source_commit` that is not
   on `main`, or could not fetch the served page itself
   (`https://hivecommons.dev/benchmarks/` or its `app.js`) or fetched a page that
@@ -84,7 +84,14 @@ Eight issues can open on their own. Each links the run that opened it:
   (`gh run view <run-id> --repo hivecommons/benchmarks --log-failed`) and fix
   the failing step.
 
-Manual and pull request runs open no issue, and push runs never check freshness.
+In the `pages` workflow, manual and pull request runs open no issue, and
+push runs never check freshness. `live-verify` is different: it also has a
+`workflow_dispatch` trigger, and its `report` and `recover` jobs are not
+gated on the event, so a manually dispatched run opens the same issues as a
+scheduled one and, when it passes, closes the same ones a scheduled pass
+closes. An issue pointing at a `workflow_dispatch` run is a teammate's
+manual check, not a misfired schedule. Only the monitor's own failure alert
+(`alert-on-failure`) is schedule-only.
 
 The README promises that the site lags the fleet by at most about two hours.
 Check that promise against the live index:
@@ -406,7 +413,8 @@ silent hives and counts the never-published ones without naming them) and the
 issues `live-verify` opens for the served site (read the newest `live-verify`
 run).
 
-The hourly `live-verify` workflow closes its own two: `benchmarks: live-verify run failed`
+The hourly `live-verify` workflow (a manually dispatched run behaves the
+same) closes its own two: `benchmarks: live-verify run failed`
 once a run completes again, and `benchmarks: live site failed verification` once
 the served index and page pass. Close an issue by hand if you need it cleared
 before its recovery run (the stale and pricing issues close on the next nightly
