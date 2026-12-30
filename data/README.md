@@ -2,7 +2,10 @@
 
 Benchmark records live here as JSON, one record per file or an array per file, under
 `data/<org>/<yyyy-mm>/*.json`. Every file must validate against
-[`schema/result.schema.json`](../schema/result.schema.json).
+[`schema/result.schema.json`](../schema/result.schema.json). A record that fails validation is
+quarantined at build time: excluded from `data/index.json` and reported by the `pages` workflow
+(`benchmarks: records quarantined from the index`), so one bad record does not stop publication
+for every hive. A pull request that quarantines fails CI instead.
 
 * `data/fleet/<hive_hash>/<yyyy-mm>.json` — real records, one directory per hive (anonymous hash),
   one file per month. Written by the hub publisher (hivecommons/hive#17716, RFC #17694); hives that

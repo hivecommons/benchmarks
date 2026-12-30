@@ -88,14 +88,14 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         # on-call cannot triage; a Detect bullet without a workflow is fiction.
         opened = alert_titles(self.pages_lines) | alert_titles(self.live_lines)
         self.assertEqual(set(t for t, _ in self.detect_bullets()), opened)
-        self.assertIn("Six issues can open on their own", self.detect)
-        self.assertEqual(len(opened), 6)
+        self.assertIn("Seven issues can open on their own", self.detect)
+        self.assertEqual(len(opened), 7)
 
     def test_repeat_comment_behavior_of_every_alert_job(self):
         # The After-the-incident paragraph tells on-call to check an open issue's
         # comments for a second outage. Which jobs actually comment on a repeat
         # failure is workflow structure, not prose: pin it per job.
-        for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift"):
+        for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift", "alert-on-quarantine"):
             self.assertIn("gh issue comment", "\n".join(job_body(self.pages_lines, name)), name)
         self.assertNotIn("gh issue comment",
                          "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
@@ -121,7 +121,7 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("- name: Per-hive freshness", "\n".join(self.pages_lines))
 
     def test_closes_list_matches_the_recover_jobs(self):
-        # "The `pages` workflow closes four of the alert issues": the four titles
+        # "The `pages` workflow closes five of the alert issues": the five titles
         # the runbook lists must be exactly the titles the recover-* jobs close.
         closes = re.findall(r"^- `([^`]+)` closes", self.after, re.M)
         recovered = set()
@@ -130,7 +130,7 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                 recovered |= set(re.findall(r'title="([^"]+)"',
                                             "\n".join(job_body(self.pages_lines, name) or [])))
         self.assertEqual(set(closes), recovered)
-        self.assertEqual(len(closes), 4)
+        self.assertEqual(len(closes), 5)
 
     def test_live_verify_closes_its_own_two(self):
         closed = set(re.findall(r'close_issue "([^"]+)"', "\n".join(self.live_lines)))
@@ -223,6 +223,25 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):
             self.assertIn(title, readme, title)
+
+    def test_quarantine_claims_pin_the_workflow_and_the_builder(self):
+        # #181: the runbook says invalid records are quarantined, not fatal, on
+        # main and fail a pull request run instead. Both halves are checkable:
+        # the builder must really quarantine (not fail) and the workflow must
+        # really set FAIL_ON_QUARANTINE on pull_request runs.
+        bullet = dict(self.detect_bullets())["benchmarks: records quarantined from the index"]
+        self.assertIn("`<id>: <path>: <message>`", bullet)
+        self.assertIn("Pull request runs fail instead of quarantining", bullet)
+        builder = read(os.path.join(REPO, "scripts", "build-index.sh"))
+        self.assertIn("FAIL_ON_QUARANTINE", builder)
+        self.assertIn("--quarantine", builder)
+        self.assertIn("--exclude", builder)
+        build = "\n".join(job_body(self.pages_lines, "build"))
+        self.assertIn("FAIL_ON_QUARANTINE: ${{ github.event_name == 'pull_request' && '1' || '0' }}", build)
+        # Mitigate option 2 must send on-call at the quarantine, not at a revert
+        mitigate = self.runbook.split("## Mitigate", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("quarantined it", mitigate)
+        self.assertIn("no longer keeps `main` green", mitigate)
 
 
 if __name__ == "__main__":

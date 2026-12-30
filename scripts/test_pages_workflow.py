@@ -185,6 +185,55 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("needs.build.outputs.pricing_drift == 'true'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-pricing-drift"), ["permissions:", "issues: write"])
 
+    def test_quarantine_alert_wired_to_index_step(self):
+        # build-index.sh surfaces the quarantine as the `quarantined` step
+        # output; a broken hop (missing step id, renamed output) would make
+        # the alert silently never fire while records quietly vanish (#181).
+        build = self.job("build")
+        out = [l for l in build if l.startswith("quarantined:")]
+        self.assertEqual(len(out), 1, "build must export a quarantined output")
+        m = re.search(r"steps\.([\w-]+)\.outputs\.quarantined", out[0])
+        self.assertIsNotNone(m, out[0])
+        self.assertIn("id: " + m.group(1), build, "quarantined reads a step id the build job lacks")
+        idx = build.index("id: " + m.group(1))
+        start = max(i for i in range(idx) if build[i].startswith("- "))
+        end = next((i for i in range(idx, len(build)) if build[i].startswith("- ")), len(build))
+        step = build[start:end]
+        run = [l for l in step if l.startswith("run:")]
+        self.assertEqual(len(run), 1)
+        self.assertIn("scripts/build-index.sh", run[0])
+        # A pull request run must fail when it quarantines, so a data PR that
+        # drops records is red instead of silently incomplete.
+        env = [l for l in step if l.startswith("FAIL_ON_QUARANTINE:")]
+        self.assertEqual(len(env), 1, env)
+        self.assertIn("github.event_name == 'pull_request'", env[0])
+
+        alert = self.job("alert-on-quarantine")
+        self.assertIn("needs: build", alert)
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("github.ref == 'refs/heads/main'", cond[0])
+        self.assertIn("needs.build.outputs.quarantined != ''", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-quarantine"), ["permissions:", "issues: write"])
+        # the quarantine list reaches the issue through env, not ${{ }} in run:
+        # the lines carry record-controlled text.
+        self.assertIn("QUARANTINED: ${{ needs.build.outputs.quarantined }}",
+                      "\n".join(alert))
+
+    def test_recover_quarantine_wired_to_quarantine_output(self):
+        self.assertTrue(any(l.startswith("quarantined:") for l in self.job("build")))
+        cond = self._recover("recover-quarantine")
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("github.ref == 'refs/heads/main'", cond)
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.build.outputs.quarantined == ''", cond)
+        # The close job finds the issue by exact title, so it must be the title the alert opens.
+        opened, closed = ([l for l in self.job(n) if l.startswith("title=")]
+                          for n in ("alert-on-quarantine", "recover-quarantine"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened, closed)
+
     def _recover(self, name):
         job = self.job(name)
         self.assertIn("needs: [build, deploy]", job)

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -158,6 +159,96 @@ class MainTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIsNone(recs)
         self.assertIn("duplicate ids", err)
+
+    def run_main_argv(self, argv, root):
+        out = os.path.join(root, "out.json")
+        old = bi.sys.argv
+        bi.sys.argv = ["build-index.py"] + argv
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = bi.main()
+        finally:
+            bi.sys.argv = old
+        idx = None
+        if os.path.exists(out):
+            with open(out) as f:
+                idx = json.load(f)
+        return rc, idx, err.getvalue()
+
+    def quarantine(self, entries):
+        """Write a quarantine file OUTSIDE the data root: load() reads every
+        *.json under the root, so a quarantine stored inside it would become
+        (invalid) records itself."""
+        qd = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, qd, ignore_errors=True)
+        q = os.path.join(qd, "quarantine.json")
+        with open(q, "w") as f:
+            json.dump(entries, f)
+        return q
+
+    def test_excluded_records_are_dropped_from_the_index(self):
+        # the quarantine validate.py wrote (#181): the ids it lists must not
+        # reach data/index.json, and everything else must
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("keep1"), record("drop1"), record("drop2", source={"org": "acme", "hive_id": "h2"})])
+            q = self.quarantine([{"id": "drop1", "errors": [{"path": "<root>", "message": "x"}]},
+                                 {"id": "drop2", "errors": [{"path": "<root>", "message": "x"}]}])
+            rc, idx, err = self.run_main_argv([d, os.path.join(d, "out.json"), "--exclude", q], d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(idx["count"], 1)
+        self.assertEqual([h["hive_id"] for h in idx["hives"]], ["h1"])
+        self.assertEqual(sum(c["n"] for c in idx["cells"]), 1)
+
+    def test_exclude_is_position_independent(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("keep1"), record("drop1")])
+            q = self.quarantine([{"id": "drop1", "errors": []}])
+            rc, idx, err = self.run_main_argv(["--exclude", q, d, os.path.join(d, "out.json")], d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(idx["count"], 1)
+
+    def test_empty_quarantine_file_excludes_nothing(self):
+        # build-index.sh passes the file even when validation was skipped
+        qd = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, qd, ignore_errors=True)
+        q = os.path.join(qd, "quarantine.json")
+        open(q, "w").close()
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("r1")])
+            rc, idx, err = self.run_main_argv([d, os.path.join(d, "out.json"), "--exclude", q], d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(idx["count"], 1)
+
+    def test_missing_quarantine_file_excludes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("r1")])
+            rc, idx, err = self.run_main_argv([d, os.path.join(d, "out.json"), "--exclude", os.path.join(d, "nope.json")], d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(idx["count"], 1)
+
+    def test_exclude_still_rejects_duplicate_ids(self):
+        # the duplicate check runs before the exclusion, so a quarantine can
+        # never paper over a duplicate-id inconsistency
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [record("dup"), record("dup", source={"org": "acme", "hive_id": "h2"})])
+            q = self.quarantine([{"id": "dup", "errors": []}])
+            rc, idx, err = self.run_main_argv([d, os.path.join(d, "out.json"), "--exclude", q], d)
+        self.assertEqual(rc, 1)
+        self.assertIsNone(idx)
+        self.assertIn("duplicate ids", err)
+
+    def test_exclude_rejects_a_flag_without_a_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, idx, err = self.run_main_argv([d, "--exclude"], d)
+        self.assertEqual(rc, 2)
+        self.assertIn("usage:", err)
+
+    def test_exclude_rejects_too_many_positionals(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, idx, err = self.run_main_argv([d, "out.json", "extra"], d)
+        self.assertEqual(rc, 2)
+        self.assertIn("usage:", err)
 
     def test_synthetic_excluded_from_real_counts(self):
         with tempfile.TemporaryDirectory() as d:

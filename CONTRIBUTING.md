@@ -15,7 +15,9 @@
 
 * Sign off commits (DCO): `git commit -s`.
 * Data PRs: add files under `data/<org>/<yyyy-mm>/`, run `scripts/build-index.sh`, confirm it
-  passes, and tick the privacy checklist in the PR template. Do **not** commit `data/index.json`;
+  passes, and tick the privacy checklist in the PR template. Records the build reports as
+  quarantined (schema-invalid) are excluded from the index; on a PR the build fails instead
+  (`FAIL_ON_QUARANTINE`), so fix them before pushing. Do **not** commit `data/index.json`;
   CI generates it.
 * `scripts/build-index.sh` needs `jq` and `python3`, plus `jsonschema` (`pip install jsonschema`) for validation.
 * CI also runs three checks you can run locally before pushing:

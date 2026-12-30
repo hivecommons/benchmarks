@@ -17,6 +17,14 @@ Cost: records lacking an attributed cost get a fleet_model_median estimate
 here (costlib.fill_fleet_medians) so the site can show cost per merged PR per
 model; the basis mix is kept per cell (cost_basis_n) and exposed under
 cost_medians so the methodology section can show what was imputed.
+
+Quarantine (#181): records that fail schema validation are excluded from the
+index rather than failing the build. scripts/build-index.sh validates the
+record set this script derives (--records mode), scripts/validate.py
+--quarantine writes the failing ids, and --exclude reads that file here, so
+one skewed record costs only its own row on the site instead of freezing
+publication for every hive. Duplicate ids and files that are not valid JSON
+still fail the build.
 """
 import collections
 import costlib
@@ -84,11 +92,13 @@ def collapse_republished(recs):
     return out
 
 
-def unique_records(root):
+def unique_records(root, exclude=()):
     """The one record set both validation (build-index.sh) and the index use.
 
     Loads every record, collapses re-publishes and rejects duplicate ids.
-    Returns None (after reporting the ids) when duplicates remain.
+    Returns None (after reporting the ids) when duplicates remain. `exclude`
+    drops the records validation quarantined, by id, after the duplicate
+    check (#181): the index never publishes a record that failed validation.
     """
     recs = collapse_republished(load(root))
     ids = collections.Counter(r.get("id") for r in recs)
@@ -96,7 +106,23 @@ def unique_records(root):
     if dupes:
         print(f"duplicate ids: {dupes[:5]} (+{max(len(dupes)-5,0)})", file=sys.stderr)
         return None
+    if exclude:
+        recs = [r for r in recs if r.get("id") not in exclude]
     return recs
+
+
+def load_exclude(path):
+    """Read the quarantine file scripts/validate.py --quarantine wrote: a JSON
+    array of {"id", "errors": [...]} entries. Returns the set of record ids to
+    keep out of the index. An empty file (validation was skipped) or a missing
+    one excludes nothing."""
+    if not path or not os.path.exists(path):
+        return set()
+    with open(path) as f:
+        content = f.read()
+    if not content.strip():
+        return set()
+    return {e["id"] for e in json.loads(content) if isinstance(e.get("id"), str)}
 
 
 def write_records(root, out_path):
@@ -111,14 +137,30 @@ def write_records(root, out_path):
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "--records":
-        if len(sys.argv) != 4:
+    argv = sys.argv[1:]
+    if argv and argv[0] == "--records":
+        if len(argv) != 3:
             print("usage: build-index.py --records <root> <out.json>", file=sys.stderr)
             return 2
-        return write_records(sys.argv[2], sys.argv[3])
-    root = sys.argv[1] if len(sys.argv) > 1 else "data"
-    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "index.json")
-    recs = unique_records(root)
+        return write_records(argv[1], argv[2])
+    usage = "usage: build-index.py [--exclude quarantine.json] [root] [out.json]"
+    exclude_path, rest, i = None, [], 0
+    while i < len(argv):
+        if argv[i] == "--exclude":
+            if i + 1 >= len(argv):
+                print(usage, file=sys.stderr)
+                return 2
+            exclude_path = argv[i + 1]
+            i += 2
+        else:
+            rest.append(argv[i])
+            i += 1
+    if len(rest) > 2:
+        print(usage, file=sys.stderr)
+        return 2
+    root = rest[0] if rest else "data"
+    out_path = rest[1] if len(rest) > 1 else os.path.join(root, "index.json")
+    recs = unique_records(root, load_exclude(exclude_path))
     if recs is None:
         return 1
 

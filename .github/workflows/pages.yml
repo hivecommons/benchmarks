@@ -19,6 +19,7 @@ jobs:
       stale: ${{ steps.freshness.outcome == 'failure' }}
       silent_hives: ${{ steps.hive_freshness.outcome == 'failure' }}
       pricing_drift: ${{ steps.pricing.outcome == 'failure' }}
+      quarantined: ${{ steps.index.outputs.quarantined }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +51,14 @@ jobs:
         continue-on-error: true
         run: python3 scripts/check-pricing-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
       - name: Build and validate index
+        id: index
+        # Records that fail validation are quarantined — excluded from the
+        # index, listed as <id>: <path>: <message> — instead of failing the
+        # deploy for every hive (#181); the quarantined output feeds
+        # alert-on-quarantine. A pull request run fails instead, so a data PR
+        # that quarantines is red, not silently incomplete.
+        env:
+          FAIL_ON_QUARANTINE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         run: scripts/build-index.sh
       - name: Fleet records freshness
         id: freshness
@@ -185,6 +194,42 @@ jobs:
             gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
           fi
 
+  alert-on-quarantine:
+    # The build quarantined records that failed validation and deployed the
+    # valid remainder (#181): the site is up but incomplete, which is the same
+    # "deployed, degraded" class as the stale and pricing alerts. Pull request
+    # runs fail instead (FAIL_ON_QUARANTINE) and open no issue.
+    if: (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.build.outputs.quarantined != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report quarantined records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          QUARANTINED: ${{ needs.build.outputs.quarantined }}
+          QUARANTINED_COUNT: ${{ needs.build.outputs.quarantined_count }}
+        run: |
+          title="benchmarks: records quarantined from the index"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
+          body=$(mktemp)
+          {
+            echo "The \`pages\` build excluded ${QUARANTINED_COUNT:-the} record(s) that failed schema validation from \`data/index.json\` and deployed the valid remainder ($RUN_URL, step \`Build and validate index\`). Each line is \`<id>: <path>: <message>\`:"
+            echo
+            printf '%s\n' "$QUARANTINED"
+            echo
+            echo "The quarantined records stay out of the index until they or the schema change; the site keeps publishing every other hive's valid records. Follow runbooks/pages-deploy-failed.md (Triage: quarantined records)."
+          } > "$body"
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" --body-file "$body"
+          else
+            gh issue comment "$existing" --body-file "$body"
+          fi
+
   recover-on-success:
     if: always() && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.build.result == 'success' && needs.deploy.result == 'success'
     needs: [build, deploy]
@@ -259,4 +304,23 @@ jobs:
           for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
             gh issue close "$n" --comment "Recovered: pricing drift check passes ($RUN_URL). Closing automatically."
+          done
+
+  recover-quarantine:
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.build.result == 'success' && needs.build.outputs.quarantined == ''
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close alert issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: records quarantined from the index"
+          for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
+            gh issue close "$n" --comment "Recovered: no records were quarantined; every record in data/ validated ($RUN_URL). Closing automatically."
           done

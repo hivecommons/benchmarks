@@ -11,16 +11,22 @@ SCHEMA = os.path.join(ROOT, "schema", "result.schema.json")
 SAMPLE = os.path.join(ROOT, "data", "sample", "hivecommons-2026-11-synthetic.json")
 
 
-def run(records):
+def run(records, quarantine=False):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "records.json")
         with open(path, "w") as f:
             json.dump(records, f)
-        return subprocess.run(
-            [sys.executable, os.path.join(HERE, "validate.py"), SCHEMA, path],
-            capture_output=True,
-            text=True,
-        )
+        cmd = [sys.executable, os.path.join(HERE, "validate.py"), SCHEMA, path]
+        qpath = os.path.join(d, "quarantine.json")
+        if quarantine:
+            cmd += ["--quarantine", qpath]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if quarantine:
+            with open(qpath) as f:
+                proc.quarantine = json.load(f)
+        else:
+            proc.quarantine = None
+        return proc
 
 
 class ValidateTest(unittest.TestCase):
@@ -114,6 +120,73 @@ class ValidateTest(unittest.TestCase):
         rec["task"].pop("repo_consent", None)
         result = run([rec])
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_quarantine_exits_zero_and_collects_the_record(self):
+        # build-index.sh calls this mode (#181): a failing record must not fail
+        # the build, it must land in the quarantine file for --exclude.
+        good, bad = self.sample()[0], self.sample()[1]
+        del bad["outcome"]
+        r = run([good, bad], quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("1 quarantined", r.stdout)
+        self.assertEqual([e["id"] for e in r.quarantine], [bad["id"]])
+        entry = r.quarantine[0]
+        self.assertEqual(entry["errors"][0]["path"], "<root>")
+        self.assertIn("outcome", entry["errors"][0]["message"])
+        # the human-readable lines are still printed, in the runbook's format
+        self.assertIn(f"{bad['id']}: <root>:", r.stderr)
+
+    def test_quarantine_without_errors_writes_empty_list(self):
+        r = run(self.sample(), quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.quarantine, [])
+        self.assertIn("0 quarantined", r.stdout)
+
+    def test_quarantine_collects_every_error_of_a_record(self):
+        rec = self.sample()[0]
+        del rec["outcome"]
+        rec["schema_version"] = "not-a-version"
+        r = run([rec], quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.quarantine), 1)
+        self.assertGreaterEqual(len(r.quarantine[0]["errors"]), 2)
+
+    def test_quarantine_fails_on_a_record_without_a_usable_id(self):
+        # build-index.py excludes by id; a record without one cannot be kept
+        # out of the index, so the build must fail rather than publish it.
+        rec = self.sample()[0]
+        del rec["outcome"]
+        rec["id"] = ""
+        r = run([rec], quarantine=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot be quarantined", r.stderr)
+        self.assertIn("?: <root>:", r.stderr)
+
+    def test_quarantine_flag_needs_a_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "records.json")
+            with open(path, "w") as f:
+                json.dump(self.sample(), f)
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "validate.py"), SCHEMA, path, "--quarantine"],
+                capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage:", r.stderr)
+
+    def test_wrong_argument_count_is_a_usage_error(self):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "validate.py"), SCHEMA],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage:", r.stderr)
+
+    def test_missing_id_reports_a_question_mark_id(self):
+        # the line format cannot name a record that has no id
+        rec = self.sample()[0]
+        del rec["outcome"]
+        rec.pop("id", None)
+        r = run([rec])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("?: <root>:", r.stderr)
 
 
 if __name__ == "__main__":

@@ -13,17 +13,35 @@ is fixed.
 A deploy that passed CI but publishes wrong numbers is a different case. It is
 covered under [Rollback](#rollback).
 
+Records that fail schema validation no longer fail the build at all: they are
+quarantined — excluded from `data/index.json`, listed in the build log and in
+the `benchmarks: records quarantined from the index` issue — and the site
+deploys the valid remainder (#181). For record-level problems, publication now
+stops only for duplicate record ids, a file under `data/` that is not valid
+JSON, or a failing record with no usable `id` (see the Triage table). A pull
+request run fails when it quarantines (`FAIL_ON_QUARANTINE`), so a data PR
+that introduces an invalid record is red rather than silently incomplete.
+
 ## Detect
 
-Six issues can open on their own. Each links the run that opened it:
+Seven issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
   failed (`alert-on-failure`). Go to [Triage](#triage).
+- `benchmarks: records quarantined from the index`: a scheduled or `main` push
+  run of `pages` found records under `data/` that do not match
+  `schema/result.schema.json` and excluded them from `data/index.json`
+  (`alert-on-quarantine`). The site deployed with the valid remainder; the
+  issue lists each quarantined record as `<id>: <path>: <message>`. A repeat
+  run comments the current list on the open issue. Pull request runs fail
+  instead of quarantining. Go to [Triage](#triage).
 - `benchmarks: no new fleet records in 24h`: the nightly scheduled run (`alert-on-stale`) or the hourly
   `live-verify` run found the newest real fleet record more than 24 hours old.
   The hourly run reads the served index, so failing deploys raise this issue too,
   even though its body says the hub stopped publishing. If
-  `pages: build or deploy failed` or `benchmarks: live site failed verification`
+  `pages: build or deploy failed`, `benchmarks: records quarantined from the
+  index` (the newest records may be the quarantined ones) or
+  `benchmarks: live site failed verification`
   is also open, or `source_commit` in the check below is behind `main` with an old
   `generated_at`, go to [Triage](#triage). Otherwise this is the
   `latest_published_at` old case below.
@@ -167,7 +185,8 @@ because that commit usually holds the cause.
 
 | Failing step | Usual cause | Next check |
 | --- | --- | --- |
-| `Build and validate index`, lines `<id>: <path>: <message>` | A record does not match `schema/result.schema.json`, e.g. a new field or value from a newer hive exporter. | Find the file: `grep -rl '<id>' data/`. Check whether the schema or the publisher is wrong. |
+| Quarantine: `benchmarks: records quarantined from the index`, or `Build and validate index` on a pull request run, lines `<id>: <path>: <message>` | A record does not match `schema/result.schema.json`, e.g. a new field or value from a newer hive exporter. On `main` the build quarantined it and deployed the rest; on a PR it failed the check. | Find the file: `grep -rl '<id>' data/`. Check whether the schema or the publisher is wrong, then use Mitigate option 1 or 3; the quarantine clears on the next build once the records validate. |
+| `Build and validate index`, a record with no usable `id` (`?: <path>: <message>`, then `cannot be quarantined`) | The record fails validation and has no `id` to exclude it by, so the build fails rather than publish it unvalidated. | `grep -rl` for the record's other fields. Fix the publisher; a revert of the fleet commit holds no better here than anywhere else, so fix it at the source. |
 | `Build and validate index`, `duplicate record ids:` or `duplicate ids:` | The same record id appears twice and the collapse rule in `data/README.md` (same id and same hive: latest `published_at` wins) does not cover it, e.g. two different `source.hive_id` values or no `hive_id`. | `grep -rl '<id>' data/` and compare `source.hive_id` and `published_at` in each copy. |
 | `Build and validate index`, a traceback ending `<file>: not valid JSON` | That file under `data/` is not valid JSON. | Run `jq empty <file>`, then fix it at the publisher or revert the commit that added it. |
 | `Unit tests` or `Site unit tests` | A code change broke a test, or dropped `scripts/` below the 90% coverage floor or `site/app.js` below the 90% line-coverage floor (the step log names the missing lines). Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
@@ -194,13 +213,23 @@ Get `main` green again in the smallest step that keeps published data correct:
 1. **The builder is wrong** (the data follows the documented rules but the
    scripts reject it): fix `scripts/build-index.sh` and `scripts/build-index.py`
    together, because both re-check the records, and add a test. #65 is an
-   example.
-2. **One bad record or file from the publisher**: open a PR that reverts the
-   fleet commit that introduced it (`git revert <sha>`), and file the
-   publisher bug in hivecommons/hive. The hub commits its own copy of that
-   month file the next time a record in it changes, so a revert may only
-   hold until then. Get the
-   publisher fixed in the meantime, or apply option 1 if the record is valid.
+   example. Fold the record in the builder only when the record is valid and
+   the builder misreads it (the `cost.basis` `""` → `unknown` fold in
+   `scripts/build-index.sh` is the example); anything else belongs in the
+   schema (option 3) or the publisher, and is quarantined until then.
+2. **One bad record or file from the publisher**: on `main` the build already
+   quarantined it — excluded it from `data/index.json`, deployed the valid
+   remainder and opened `benchmarks: records quarantined from the index`, so
+   `main` is green and the site is up. Fix the publisher or the schema
+   (options 1 and 3); the quarantine clears on the next build once the
+   records validate, and the issue closes on the first run that quarantines
+   nothing. Reverting the fleet commit no longer keeps `main` green (the hub
+   re-commits its own copy of that month file the next time a record in it
+   changes, so a revert may only hold until then); it remains the move for a
+   file that is not valid JSON, which still fails the build, and for a record
+   that passes validation but must not be published — for privacy, follow
+   [data-takedown.md](data-takedown.md), because a re-run can publish a
+   reverted record again.
 3. **The schema is too strict** for a field the publisher legitimately sends:
    update `schema/result.schema.json`, `data/README.md` and the sample records
    in one PR (see CONTRIBUTING.md).
@@ -264,14 +293,19 @@ so the fix stays.
   that deployed, and a fresh `generated_at`.
 - The "last updated" line on the site matches `latest_published_at`, and the
   hive count and record count look plausible next to the previous deploy.
+- `benchmarks: records quarantined from the index` is closed, or open with a
+  quarantine list you are already working through: a count drop next to the
+  previous deploy with that issue open is the quarantine, not lost data.
 
 ## After the incident
 
-The `pages` workflow closes four of the alert issues, with a comment
+The `pages` workflow closes five of the alert issues, with a comment
 linking the recovering run:
 
 - `pages: build or deploy failed` closes when a scheduled or `main` push run
   builds and deploys successfully.
+- `benchmarks: records quarantined from the index` closes when a scheduled or
+  `main` push run quarantines nothing: every record under `data/` validated.
 - `benchmarks: no new fleet records in 24h` closes when a nightly scheduled run
   finds the newest fleet record fresh again.
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
@@ -286,7 +320,9 @@ linking the recovering run:
 While one of the `pages` workflow's alert issues or `benchmarks: live-verify
 run failed` is open, a repeat failure comments its run URL on the existing
 issue instead of opening a duplicate, so check the comments for a second,
-different outage. Two cases get no repeat comments: the silent-hives issue
+different outage. The quarantine issue comments the current quarantine list,
+not just the run URL, so its newest comment is the up-to-date set of excluded
+records. Two cases get no repeat comments: the silent-hives issue
 (read the newest nightly run's `Per-hive freshness` step) and the issues
 `live-verify` opens for the served site (read the newest `live-verify` run).
 

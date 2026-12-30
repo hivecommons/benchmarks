@@ -191,4 +191,4 @@ if [ -n "$lc_failed" ]; then
   echo "ERROR: launch-cost fetch failed for:$lc_failed; their records were written without attributed cost (cost.basis=unknown), so the published cost figures would silently become fleet-median imputations - fix the namespaces above (see the WARN lines) and re-run before committing" >&2
   exit 1
 fi
-echo "done; run scripts/build-index.sh to validate (data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2
+echo "done; run scripts/build-index.sh to validate (it exits 0 even when it quarantines records that fail the schema - read its output for 'quarantined' lines and fix those records before committing; data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2
