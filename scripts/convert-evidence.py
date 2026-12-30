@@ -16,6 +16,12 @@ One record per pull request per role:
   * role=author   when the PR author is a hive agent (author.kind == "agent")
   * role=reviewer when the PR carries swarm verdicts (any author kind)
 
+A role whose attribution carries no model (an agent author without
+author.model, or verdicts none of which has one) writes no record — the
+schema requires model.name — but is counted in the summary
+(skipped_no_model=A+R) and named in one bounded WARN line per PR, so the
+drop can never read as nothing to publish (#247).
+
 Privacy: repo names are emitted only when the repo is listed in --public-repos
 (owner/name per line); otherwise task.repo and source.org are omitted. The
 hive is identified by a stable hash (see hive_hash). Logins, finding text and
@@ -98,6 +104,7 @@ def worst_verdict(verdicts):
 
 
 MAX_BAD_LINES = 500  # bound stderr noise; bundles_bad=N in the summary line stays exact
+MAX_NO_MODEL_LINES = 500  # same bound for model-less skips; skipped_no_model=A+R stays exact
 
 
 def load_bundles(root):
@@ -237,6 +244,17 @@ def convert(args):
     groups, bad = load_bundles(args.evidence)
     by_month = collections.defaultdict(list)
     stats = collections.Counter()
+    no_model_lines = 0
+
+    def no_model_warn(ref, why):
+        # Bounded like load_bundles' drops: the WARN lines name the PR
+        # (repo#number only, never bundle contents, per #221), while
+        # skipped_no_model=A+R in the summary stays exact (#247).
+        nonlocal no_model_lines
+        no_model_lines += 1
+        if no_model_lines <= MAX_NO_MODEL_LINES:
+            print(f"WARN {ref}: {why}", file=sys.stderr)
+
     for (repo, number), bundles in groups.items():
         latest, out, quality, task, source, month = pr_record_base(repo, number, bundles, hive, public_repos, now_iso)
         if since and (parse_time(latest.get("updated_at")) or now) < since:
@@ -265,6 +283,11 @@ def convert(args):
             by_month[month].append(rec)
             stats["author"] += 1
             stats["author_costed"] += 1 if rec["cost"]["basis"] != "unknown" else 0
+        elif author.get("kind") == "agent":
+            # The schema requires model.name, so no record is possible — but
+            # the skip is counted and named, not dropped in silence (#247).
+            stats["skipped_no_model_author"] += 1
+            no_model_warn(f"{repo}#{number}", "agent PR without author.model, no author record written")
 
         if verdicts:
             counts = collections.Counter((v.get("backend"), v.get("model")) for v in verdicts if v.get("model"))
@@ -287,6 +310,11 @@ def convert(args):
                 by_month[month].append(rec)
                 stats["reviewer"] += 1
                 stats["reviewer_costed"] += 1 if rec["cost"]["basis"] != "unknown" else 0
+            else:
+                # Verdicts exist but none carries a model: same forced skip,
+                # counted and named so the reviewer half cannot vanish (#247).
+                stats["skipped_no_model_reviewer"] += 1
+                no_model_warn(f"{repo}#{number}", "review verdicts without any model, no reviewer record written")
 
     os.makedirs(args.out, exist_ok=True)
     written = 0
@@ -319,7 +347,7 @@ def convert(args):
                 os.remove(tmp)
             raise
         written += len(recs)
-    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} written={written} months={len(by_month)}", file=sys.stderr)
+    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} skipped_no_model={stats['skipped_no_model_author']}+{stats['skipped_no_model_reviewer']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} written={written} months={len(by_month)}", file=sys.stderr)
     return 0
 
 
