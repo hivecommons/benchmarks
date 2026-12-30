@@ -154,6 +154,26 @@ class PrRecordBaseTest(unittest.TestCase):
         self.assertNotIn("acmm_level", q)
         self.assertNotIn("acmm_level", t)
 
+    def test_sentinel_findings_counted(self):
+        # The bundle() fixture never sets `sentinel`, so the production line
+        # that emits quality.sentinel_findings (7,404 records under data/fleet/
+        # carry it) had no reaching test. The value must be the element count
+        # of the sentinel list; an empty list is falsy and emits nothing.
+        _, _, quality, _, _, _ = self.base([bundle(sentinel=[{"finding": "a"}, {"finding": "b"}])])
+        self.assertEqual(quality["sentinel_findings"], 2)
+        _, _, quality, _, _, _ = self.base([bundle(sentinel=[])])
+        self.assertNotIn("sentinel_findings", quality)
+
+    def test_verdicts_without_numeric_confidence_or_model_omit_optionals(self):
+        # Verdicts are present but none carries a numeric confidence or names
+        # a model: review_confidence and reviewer_models must be omitted, not
+        # computed from nothing.
+        vs = [{"verdict": "comment"}, {"verdict": "approve", "confidence": "high"}]
+        _, out, _, _, _, _ = self.base([bundle(verdicts=vs)])
+        self.assertEqual(out["review_verdict"], "comment")
+        self.assertNotIn("review_confidence", out)
+        self.assertNotIn("reviewer_models", out)
+
 
 class ConvertTest(unittest.TestCase):
     def run_convert(self, bundles, **over):
@@ -334,6 +354,45 @@ class ConvertTest(unittest.TestCase):
                         self.assertEqual("org" in rec["source"], label == "public")
                         errors = [f"{'/'.join(map(str, e.path))}: {e.message}" for e in validator.iter_errors(rec)]
                         self.assertEqual(errors, [])
+
+    def test_verdicts_without_model_write_no_reviewer_record(self):
+        # A reviewer record needs a verdict naming a model; verdicts without
+        # one must publish the author record alone, not a reviewer record
+        # built from a missing model.
+        rc, recs = self.run_convert([bundle(verdicts=[{"verdict": "approve"}])])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["agent"]["role"] for r in recs], ["author"])
+
+    def test_bundle_without_times_omits_optional_fields_and_validates(self):
+        # No merge/outcome/backfill timestamps and no created_at: the record
+        # must publish without wall_clock_s/opened_at/merged_at rather than
+        # crash on round(None), and still pass the real schema.
+        schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "schema", "result.schema.json")
+        with open(schema_path) as f:
+            validator = Draft202012Validator(json.load(f), format_checker=FormatChecker())
+        b = bundle(merge=None, outcome={"state": "closed"}, created_at=None, updated_at=None)
+        rc, recs = self.run_convert([b])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(recs), 1)
+        outcome = recs[0]["outcome"]
+        self.assertTrue(outcome["pr_closed_unmerged"])
+        for field in ("wall_clock_s", "opened_at", "merged_at"):
+            self.assertNotIn(field, outcome)
+        errors = [f"{'/'.join(map(str, e.path))}: {e.message}" for e in validator.iter_errors(recs[0])]
+        self.assertEqual(errors, [])
+
+    def test_empty_quality_block_publishes_record_without_quality_key(self):
+        # A bundle whose quality block comes out empty (not merged, no acmm
+        # policy, no sentinel findings) must still publish both records, with
+        # no `quality` key on either.
+        vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex", "confidence": 0.9}]
+        b = bundle(merge=None, outcome={"state": "closed", "closed_at": "2026-01-01T02:00:00Z"}, verdicts=vs)
+        rc, recs = self.run_convert([b])
+        self.assertEqual(rc, 0)
+        self.assertEqual({r["agent"]["role"] for r in recs}, {"author", "reviewer"})
+        for rec in recs:
+            self.assertNotIn("quality", rec)
 
 
 if __name__ == "__main__":
