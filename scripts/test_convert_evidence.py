@@ -15,6 +15,15 @@ ce = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ce)
 
 
+def result_validator():
+    """The schema CI enforces on data/**, so tests can assert an emitted
+    record passes it, not just the shapes the converter meant to produce."""
+    schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "schema", "result.schema.json")
+    with open(schema_path) as f:
+        return Draft202012Validator(json.load(f), format_checker=FormatChecker())
+
+
 def bundle(**kw):
     b = {
         "repo": "acme/widgets",
@@ -153,6 +162,23 @@ class PrRecordBaseTest(unittest.TestCase):
         _, _, q, t, _, _ = self.base([bundle(policy={"acmm_level": 9})])
         self.assertNotIn("acmm_level", q)
         self.assertNotIn("acmm_level", t)
+
+    def test_verdicts_without_numeric_confidence_or_model(self):
+        # Verdicts are present but none carries a numeric confidence or a
+        # model: both optional outcome fields are omitted, not defaulted.
+        vs = [{"verdict": "approve"}, {"verdict": "comment", "confidence": "high"}]
+        _, out, _, _, _, _ = self.base([bundle(verdicts=vs)])
+        self.assertEqual(out["review_verdict"], "comment")
+        self.assertNotIn("review_confidence", out)
+        self.assertNotIn("reviewer_models", out)
+
+    def test_no_times_omits_derived_fields(self):
+        # No merge/outcome/backfill block and no parseable created_at: the
+        # derived times are omitted rather than crashing on round(None).
+        _, out, _, _, _, _ = self.base([bundle(merge=None, created_at=None)])
+        self.assertNotIn("wall_clock_s", out)
+        self.assertNotIn("opened_at", out)
+        self.assertNotIn("merged_at", out)
 
 
 class ConvertTest(unittest.TestCase):
@@ -311,14 +337,55 @@ class ConvertTest(unittest.TestCase):
         _, b = self.run_convert([bundle()])
         self.assertEqual([r["id"] for r in a], [r["id"] for r in b])
 
+    def test_sentinel_findings_counted(self):
+        # A bundle carrying sentinel findings publishes the count (#246); the
+        # default fixture never sets sentinel, so the line had no reaching test.
+        rc, recs = self.run_convert([bundle(sentinel=[{"rule": "x"}, {"rule": "y"}])])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["quality"]["sentinel_findings"] for r in recs], [2])
+
+    def test_verdicts_without_model_write_no_reviewer_record(self):
+        # Verdicts present but none naming a model: no reviewer record at all,
+        # and the author record omits review_confidence and reviewer_models.
+        b = bundle(verdicts=[{"verdict": "approve"}, {"verdict": "comment", "confidence": "high"}])
+        rc, recs = self.run_convert([b])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["agent"]["role"] for r in recs], ["author"])
+        self.assertNotIn("review_confidence", recs[0]["outcome"])
+        self.assertNotIn("reviewer_models", recs[0]["outcome"])
+
+    def test_bundle_without_times_publishes_valid_record(self):
+        # No merge/outcome/backfill timestamps and no created_at to fall back
+        # on: the record still publishes, without the derived time fields,
+        # and passes the real schema (#246).
+        rc, recs = self.run_convert([bundle(merge=None, created_at=None)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(recs), 1)
+        out = recs[0]["outcome"]
+        self.assertNotIn("wall_clock_s", out)
+        self.assertNotIn("opened_at", out)
+        self.assertNotIn("merged_at", out)
+        errors = [f"{'/'.join(map(str, e.path))}: {e.message}"
+                  for e in result_validator().iter_errors(recs[0])]
+        self.assertEqual(errors, [])
+
+    def test_empty_quality_block_publishes_records_without_quality(self):
+        # A closed-unmerged PR with no policy or sentinel has an empty quality
+        # block: both the author and the reviewer record still publish, with
+        # no quality key (#246).
+        b = bundle(merge=None, outcome={"state": "closed", "closed_at": "2026-01-01T02:00:00Z"},
+                   verdicts=[{"verdict": "approve", "model": "gpt-6", "backend": "codex"}])
+        rc, recs = self.run_convert([b])
+        self.assertEqual(rc, 0)
+        self.assertEqual({r["agent"]["role"] for r in recs}, {"author", "reviewer"})
+        for rec in recs:
+            self.assertNotIn("quality", rec)
+
     def test_output_validates_against_result_schema(self):
         # The converter's records must pass the same schema CI enforces on
         # data/**, for both private repos (no source.org) and repos listed in
         # --public-repos (source.org published, so repo_consent must be true).
-        schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   "schema", "result.schema.json")
-        with open(schema_path) as f:
-            validator = Draft202012Validator(json.load(f), format_checker=FormatChecker())
+        validator = result_validator()
         vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex", "confidence": 0.9}]
         with tempfile.TemporaryDirectory() as d:
             public = os.path.join(d, "public-repos.txt")
