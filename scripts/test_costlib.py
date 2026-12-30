@@ -215,6 +215,9 @@ class LaunchCostIndexTest(unittest.TestCase):
         with open(p, "w") as f:
             f.write("{not json")
         self.assertFalse(costlib.LaunchCostIndex(p).ok)
+        with open(p, "w") as f:
+            f.write("[]")  # valid JSON, not a store
+        self.assertFalse(costlib.LaunchCostIndex(p).ok)
 
     def test_cost_for(self):
         idx = self._index({

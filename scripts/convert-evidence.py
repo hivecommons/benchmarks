@@ -210,6 +210,13 @@ def cost_refs(repo, number, latest):
 
 def convert(args):
     launch_cost = costlib.LaunchCostIndex(args.launch_cost)
+    if args.launch_cost and not launch_cost.ok:
+        # Supplied but unreadable: every record below gets cost.basis=unknown
+        # and build-index imputes fleet medians, so say so instead of looking
+        # like a hive that simply has no attribution data.
+        print(f"WARN {args.hive_id}: --launch-cost {args.launch_cost} did not load (missing, unreadable or not a "
+              "launch-cost store); records get cost.basis=unknown", file=sys.stderr)
+    lc_state = "none" if not args.launch_cost else ("loaded" if launch_cost.ok else "unloadable")
     public_repos = set()
     if args.public_repos:
         with open(args.public_repos) as f:
@@ -289,7 +296,7 @@ def convert(args):
             json.dump(out_recs, f, indent=None, separators=(",", ":"), sort_keys=True)
             f.write("\n")
         written += len(recs)
-    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} costed={stats['author_costed']}+{stats['reviewer_costed']} written={written} months={len(by_month)}", file=sys.stderr)
+    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} written={written} months={len(by_month)}", file=sys.stderr)
     return 0
 
 

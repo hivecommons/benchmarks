@@ -72,6 +72,21 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
         else:
             emit_tar({"evidence/acme/widgets/7/deadbeef.json":
                       json.dumps(json.loads('__BUNDLE__')).encode()})
+    elif "launch-cost.json" in cmd:  # launch attribution store
+        mode = os.environ.get("MOCK_LAUNCH_COST", "valid")
+        if mode == "absent":   # the remote script's "no such file" exit
+            sys.exit(3)
+        if mode == "exec-fail":
+            sys.exit("mock kubectl: launch-cost exec refused")
+        if mode == "truncated":
+            sys.stdout.buffer.write(b"\\x1f\\x8b\\x08")
+            sys.exit(0)
+        if mode == "corrupt":
+            emit_tar({"launch-cost.json": b"{not json"})
+        else:
+            emit_tar({"launch-cost.json": json.dumps(
+                {"daily_rollup": [{"by_ref": [
+                    {"ref": "widgets#7", "kind": "issue", "share_usd": 1.5, "launches": 2}]}]}).encode()})
     elif "hive.yaml" in cmd:  # meta capture
         print("hive_id: mock-hive")
         print("agent_sandbox:")
@@ -147,6 +162,49 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertEqual(self.status_of(), "ok")
         self.assertEqual(len(self.records()), 1)
         self.assertIn("done; run scripts/build-index.sh", p.stderr)
+
+    def launch_cost_of(self, ns="hive-hosted-alpha"):
+        with open(os.path.join(self.work, "mock-ctx", ns, "launch-cost")) as f:
+            return f.read().strip()
+
+    def test_fetched_launch_cost_attributes_cost_and_is_summarized(self):
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.launch_cost_of(), "fetched")
+        self.assertIn("records=1, launch-cost=fetched, costed=1+0", p.stderr)
+        self.assertEqual(self.records()[0]["cost"]["basis"], "tokens_x_pricing")
+
+    def test_absent_launch_cost_is_reported_but_not_a_failure(self):
+        p = self.run_sh(MOCK_LAUNCH_COST="absent")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.launch_cost_of(), "missing")
+        self.assertIn("no /data/launch-cost.json", p.stderr)
+        self.assertIn("launch-cost=missing, costed=0+0", p.stderr)
+        self.assertEqual(self.records()[0]["cost"]["basis"], "unknown")
+
+    def test_failed_launch_cost_fetch_warns_and_fails_the_run(self):
+        cases = {"exec-fail": "mock kubectl: launch-cost exec refused",
+                 "truncated": "launch-cost fetch failed",
+                 "corrupt": "not a valid store"}
+        for mode, why in cases.items():
+            with self.subTest(mode=mode):
+                p = self.run_sh(MOCK_LAUNCH_COST=mode)
+                self.assertNotEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(self.launch_cost_of(), "failed")
+                self.assertIn(why, p.stderr)
+                self.assertIn("WARN mock-ctx/hive-hosted-alpha", p.stderr)
+                self.assertIn("launch-cost=failed, costed=0+0", p.stderr)
+                self.assertIn("ERROR: launch-cost fetch failed for: hive-hosted-alpha(failed)", p.stderr)
+                self.assertNotIn("done; run", p.stderr)
+                # the unreadable store is never handed to convert-evidence.py
+                self.assertFalse(os.path.exists(
+                    os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "launch-cost.json")))
+
+    def test_stale_launch_cost_from_earlier_run_is_not_reused(self):
+        self.assertEqual(self.run_sh().returncode, 0)
+        p = self.run_sh(MOCK_LAUNCH_COST="exec-fail")   # same --work dir
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.records()[0]["cost"]["basis"], "unknown")
 
     def visibility(self, is_private, **extra):
         repo = {"nameWithOwner": "acme/widgets", "isPrivate": is_private}

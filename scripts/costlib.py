@@ -103,6 +103,8 @@ class LaunchCostIndex:
                 store = json.load(f)
         except (OSError, ValueError):
             return
+        if not isinstance(store, dict):
+            return
         snap = store.get("snapshot") or {}
         self.price_table_date = snap.get("price_table_date") or None
         for day in store.get("daily_rollup") or []:

@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -165,6 +167,37 @@ class ConvertTest(unittest.TestCase):
                 with open(os.path.join(out, name)) as f:
                     recs += json.load(f)
             return rc, recs
+
+    def test_unloadable_launch_cost_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "launch-cost.json")
+            with open(bad, "w") as f:
+                f.write("{not json")
+            for path, state in ((bad, "unloadable"), (os.path.join(d, "absent.json"), "unloadable"), (None, "none")):
+                with self.subTest(path=path):
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        rc, recs = self.run_convert([bundle()], launch_cost=path)
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(recs[0]["cost"]["basis"], "unknown")
+                    self.assertIn(f"launch_cost={state}", err.getvalue())
+                    if path:
+                        self.assertIn("WARN hive-1: --launch-cost", err.getvalue())
+                    else:
+                        self.assertNotIn("WARN", err.getvalue())
+
+    def test_loaded_launch_cost_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "launch-cost.json")
+            with open(p, "w") as f:
+                json.dump({"daily_rollup": [{"by_ref": [{"ref": "widgets#7", "kind": "issue", "share_usd": 2.0,
+                                                          "launches": 1}]}]}, f)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, recs = self.run_convert([bundle()], launch_cost=p)
+            self.assertEqual(recs[0]["cost"]["basis"], "tokens_x_pricing")
+            self.assertIn("launch_cost=loaded", err.getvalue())
+            self.assertNotIn("WARN", err.getvalue())
 
     def test_author_and_reviewer_records_without_leaks(self):
         vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex", "confidence": 0.9}]

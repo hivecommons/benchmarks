@@ -8,6 +8,10 @@
 # Needs kubectl (exec access to the spoke pods), python3, gh (repo visibility).
 # Also pulls /data/launch-cost.json so records get cost.basis=tokens_x_pricing
 # where hive attributed kick spend to the PR/issue (see scripts/costlib.py).
+# Its outcome is recorded too (fetched / missing / failed in
+# <work>/<ctx>/<ns>/launch-cost) and shown in the summary with the costed
+# record counts; a failed fetch fails the run, because those records would
+# otherwise publish with fleet-median imputed cost and nothing would say so.
 # Repo names are kept only for repositories GitHub reports as public; the
 # hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
 # are merged into the hive/month file by stable id (the new copy wins).
@@ -40,7 +44,7 @@ reason() { # file
 }
 
 pull() { # ctx ns
-  local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status
+  local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status lc rc
   mkdir -p "$dir"
   pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>"$dir/pods.err" | tr ' ' '\n' | grep '^hive-' | head -1 || true)
   if [ -z "$pod" ]; then
@@ -61,8 +65,32 @@ pull() { # ctx ns
     status=no-evidence
     echo "WARN $ctx/$ns: scrape succeeded but no evidence bundles under /data/evidence on pod $pod; not scraped" >&2
   fi
-  # launch attribution store: per-kick token spend keyed by issue/PR ref (cost tier tokens_x_pricing)
-  kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - launch-cost.json 2>/dev/null' 2>/dev/null | tar xzf - -C "$dir" 2>/dev/null || true
+  # launch attribution store: per-kick token spend keyed by issue/PR ref (cost tier tokens_x_pricing).
+  # Outcome in $dir/launch-cost: fetched / missing (no file on the spoke, a
+  # legitimate state) / failed (exec, tar or JSON error: the hive's records
+  # would silently fall back to fleet-median cost imputation) / skipped.
+  rm -f "$dir/launch-cost.json" "$dir/launch-cost.tgz" "$dir/launch-cost.err"
+  lc=skipped
+  if [ "$status" = ok ]; then
+    lc=fetched
+    rc=0
+    # exit 3 from the spoke means "no such file", told apart from exec errors by kubectl's exit code
+    kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && if [ -e launch-cost.json ]; then tar czf - launch-cost.json; else exit 3; fi' >"$dir/launch-cost.tgz" 2>"$dir/launch-cost.err" || rc=$?
+    if [ "$rc" = 3 ]; then
+      lc=missing
+      echo "WARN $ctx/$ns: no /data/launch-cost.json on pod $pod; this hive's records carry no attributed cost (cost.basis=unknown)" >&2
+    elif [ "$rc" != 0 ] || ! tar xzf "$dir/launch-cost.tgz" -C "$dir" launch-cost.json 2>>"$dir/launch-cost.err"; then
+      lc=failed
+      echo "WARN $ctx/$ns: launch-cost fetch failed on pod $pod (kubectl exec or tar); this hive's cost figures would degrade to fleet-median imputation$(reason "$dir/launch-cost.err")" >&2
+    elif ! python3 -c 'import json,sys
+if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is not an object")' "$dir/launch-cost.json" 2>>"$dir/launch-cost.err"; then
+      lc=failed
+      echo "WARN $ctx/$ns: launch-cost.json from pod $pod is not a valid store; this hive's cost figures would degrade to fleet-median imputation$(reason "$dir/launch-cost.err")" >&2
+    fi
+    # never hand convert-evidence.py a store this run could not read
+    [ "$lc" = fetched ] || rm -f "$dir/launch-cost.json"
+  fi
+  echo "$lc" > "$dir/launch-cost"
   kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>/dev/null || true
   kubectl --context "$ctx" -n "$ns" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
   echo "$ctx" > "$dir/ctx.txt"
@@ -123,9 +151,16 @@ while read -r ctx ns; do
   case "$(cat "$dir/ctx.txt")" in *lke*) cluster=lke;; *oke*) cluster=oke;; *) cluster=$(cat "$dir/ctx.txt");; esac
   LC=""; [ -f "$dir/launch-cost.json" ] && LC="$dir/launch-cost.json"
   hash=$(python3 -c "import hashlib,sys;print(hashlib.sha256(('hivecommons-benchmarks/v1/'+sys.argv[1]).encode()).hexdigest()[:16])" "$hid")
-  python3 scripts/convert-evidence.py --evidence "$dir/tree/evidence" --hive-id "$hid" --hive-version "$ver" --cluster "$cluster" \
+  if ! python3 scripts/convert-evidence.py --evidence "$dir/tree/evidence" --hive-id "$hid" --hive-version "$ver" --cluster "$cluster" \
     --sandbox-runtime "$runtime" --public-repos "$WORK/public-repos.txt" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
-    ${LC:+--launch-cost "$LC"}
+    ${LC:+--launch-cost "$LC"} 2>"$dir/convert.err"; then
+    cat "$dir/convert.err" >&2
+    echo "ERROR $ctx/$ns: convert-evidence.py failed" >&2
+    exit 1
+  fi
+  cat "$dir/convert.err" >&2
+  # author+reviewer records that got an attributed cost, from convert-evidence.py's summary line
+  grep -o 'costed=[0-9]*+[0-9]*' "$dir/convert.err" | tail -1 | sed 's/^costed=//' > "$dir/costed" || true
   echo "$(python3 -c 'import glob,json,sys;print(sum(len(json.load(open(p))) for p in glob.glob(sys.argv[1]+"/*.json")))' "data/fleet/$hash")" > "$dir/records"
 done < "$WORK/namespaces.txt"
 
@@ -133,12 +168,15 @@ done < "$WORK/namespaces.txt"
 # mistaken for a hive that stopped publishing.
 ok_count=0
 failed=""
+lc_failed=""
 while read -r ctx ns; do
   dir="$WORK/$ctx/$ns"
   status=$(cat "$dir/status" 2>/dev/null || echo unknown)
   if [ "$status" = ok ]; then
     ok_count=$((ok_count+1))
-    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0)" >&2
+    lc=$(cat "$dir/launch-cost" 2>/dev/null || echo unknown)
+    [ "$lc" = fetched ] || [ "$lc" = missing ] || lc_failed="$lc_failed $ns($lc)"
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0)" >&2
   else
     failed="$failed $ns($status)"
     echo "  $ns ($ctx): $status" >&2
@@ -147,6 +185,10 @@ done < "$WORK/namespaces.txt"
 echo "summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok" >&2
 if [ -n "$failed" ]; then
   echo "ERROR: scrape incomplete, no evidence from:$failed; fix the namespaces above (see the WARN lines) and re-run before committing - until then the nightly per-hive freshness check (14 days by default) is the only signal that these hives are missing" >&2
+  exit 1
+fi
+if [ -n "$lc_failed" ]; then
+  echo "ERROR: launch-cost fetch failed for:$lc_failed; their records were written without attributed cost (cost.basis=unknown), so the published cost figures would silently become fleet-median imputations - fix the namespaces above (see the WARN lines) and re-run before committing" >&2
   exit 1
 fi
 echo "done; run scripts/build-index.sh to validate (data/index.json is gitignored and built by CI; do not commit it), then commit with: git add data/fleet (never git add -A or git add .)" >&2
