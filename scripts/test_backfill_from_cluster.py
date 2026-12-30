@@ -30,7 +30,7 @@ BUNDLE = {
 # MOCK_* env vars so one kubectl mock covers every outcome. The bundle is
 # baked in at write time (replace __BUNDLE__).
 KUBECTL_MOCK = '''#!/usr/bin/env python3
-import io, json, os, sys, tarfile
+import io, json, os, sys, tarfile, time
 
 args = sys.argv[1:]
 
@@ -50,6 +50,15 @@ def emit_tar(files):  # {name: bytes | None}; None marks a directory
 if "pods" in args:  # kubectl get pods -o jsonpath={Running pods}
     if os.environ.get("MOCK_PODS_FAIL"):
         sys.exit("mock kubectl: pods is forbidden")
+    if os.environ.get("MOCK_PODS_HANG"):
+        # emulate kubectl's own --request-timeout: sleep past the bound the
+        # caller passed, then fail the way a client-side timeout does; with
+        # no bound passed there is nothing to emulate, so say so instead
+        bound = [a for a in args if a.startswith("--request-timeout=")]
+        if not bound:
+            sys.exit("mock kubectl: get pods ran with no --request-timeout bound")
+        time.sleep(float(bound[0].split("=", 1)[1].rstrip("s")) + 1)
+        sys.exit("mock kubectl: get pods timed out")
     if os.environ.get("MOCK_NO_POD"):
         print("other-pod-xyz")
     else:
@@ -67,6 +76,8 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
     if "evidence" in cmd:
         if os.environ.get("MOCK_EXEC_FAIL"):
             sys.exit("mock kubectl: unable to upgrade connection")
+        if os.environ.get("MOCK_EXEC_HANG"):
+            time.sleep(60)   # a wedged pod: blocks well past any test bound
         if os.environ.get("MOCK_EMPTY_EVIDENCE"):
             emit_tar({"evidence/acme/widgets": None})
         else:
@@ -74,6 +85,8 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
                       json.dumps(json.loads('__BUNDLE__')).encode()})
     elif "launch-cost.json" in cmd:  # launch attribution store
         mode = os.environ.get("MOCK_LAUNCH_COST", "valid")
+        if mode == "hang":     # a wedged pod: blocks well past any test bound
+            time.sleep(60)
         if mode == "absent":   # the remote script's "no such file" exit
             sys.exit(3)
         if mode == "exec-fail":
@@ -88,6 +101,8 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
                 {"daily_rollup": [{"by_ref": [
                     {"ref": "widgets#7", "kind": "issue", "share_usd": 1.5, "launches": 2}]}]}).encode()})
     elif "hive.yaml" in cmd:  # meta capture
+        if os.environ.get("MOCK_META_HANG"):
+            time.sleep(60)   # a wedged pod: blocks well past any test bound
         print("hive_id: mock-hive")
         print("agent_sandbox:")
         print("  runtime: podman")
@@ -276,6 +291,52 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("mock kubectl: pods is forbidden", p.stderr)
         self.assertEqual(self.status_of(), "no-pod")
+
+    # #233: a pod that is Running but wedged (exec blocking on I/O, connection
+    # black-holed mid-stream) must not hang the run — every call is bounded,
+    # and a call that exceeds its bound lands in the same outcome paths as a
+    # returned error. Each hang test shrinks the relevant bound via its env
+    # var so the bound fires in ~1s instead of the shipped default.
+
+    def test_hung_pod_lookup_is_bounded_and_fails_the_run(self):
+        # the pod lookup is a plain API call, bounded by --request-timeout;
+        # the mock emulates kubectl's client-side timeout and fails the way
+        # kubectl does, so the lookup lands in the no-pod outcome
+        p = self.run_sh(MOCK_PODS_HANG="1", BACKFILL_API_TIMEOUT="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.status_of(), "no-pod")
+        self.assertIn("get pods timed out", p.stderr)
+        self.assertIn("ERROR: scrape incomplete", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_hung_evidence_exec_is_bounded_and_fails_the_run(self):
+        p = self.run_sh(MOCK_EXEC_HANG="1", BACKFILL_EXEC_TIMEOUT="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.status_of(), "exec-failed")
+        self.assertIn("timed out after 1s", p.stderr)   # the bound is named
+        self.assertIn("ERROR: scrape incomplete", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_hung_launch_cost_exec_is_bounded_and_fails_the_run(self):
+        p = self.run_sh(MOCK_LAUNCH_COST="hang", BACKFILL_FETCH_TIMEOUT="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.launch_cost_of(), "failed")
+        self.assertIn("timed out after 1s", p.stderr)
+        self.assertIn("ERROR: launch-cost fetch failed for: hive-hosted-alpha(failed)", p.stderr)
+        # the unreadable store is never handed to convert-evidence.py
+        self.assertFalse(os.path.exists(
+            os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "launch-cost.json")))
+
+    def test_hung_meta_capture_is_bounded_and_does_not_fail_the_scrape(self):
+        # meta capture is best-effort: a wedged meta exec is bounded, leaves
+        # meta.txt empty (the hive id falls back to the namespace) and the
+        # namespace still scrapes ok and converts its records
+        p = self.run_sh(MOCK_META_HANG="1", BACKFILL_FETCH_TIMEOUT="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status_of(), "ok")
+        meta = os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "meta.txt")
+        self.assertEqual(os.path.getsize(meta), 0)   # killed, not waited out
+        self.assertTrue(self.fleet_files())
 
     def test_scrape_without_evidence_bundles_fails_the_run(self):
         p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")

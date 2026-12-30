@@ -5,7 +5,8 @@
 #
 #   scripts/backfill-from-cluster.sh [--contexts "hive-oke lke648397-ctx"] [--since YYYY-MM-DD] [--work DIR]
 #
-# Needs kubectl (exec access to the spoke pods), python3, gh (repo visibility).
+# Needs kubectl (exec access to the spoke pods), python3, gh (repo visibility),
+# timeout(1) (bounds the kubectl execs; without it they run unbounded).
 # Also pulls /data/launch-cost.json so records get cost.basis=tokens_x_pricing
 # where hive attributed kick spend to the PR/issue (see scripts/costlib.py).
 # Its outcome is recorded too (fetched / missing / failed in
@@ -22,6 +23,9 @@
 # any namespace came up empty (or when no namespace matched at all), so a broken scrape never looks like hives that
 # stopped publishing (the only other signal is the nightly per-hive freshness
 # check, 14 days by default — see runbooks/pages-deploy-failed.md).
+# Every kubectl call is bounded (--request-timeout on the API calls, timeout(1)
+# on the execs), so a pod that is Running but wedged fails its namespace
+# instead of hanging the whole run (#233).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -38,6 +42,40 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$WORK"
 
+# Bounds for the kubectl calls (#233): kubectl has no default timeout, and
+# --request-timeout only covers the API request, not an exec stream once the
+# connection is upgraded — so a pod that is Running but wedged (its node's
+# disk full and the exec'd tar blocking on I/O, or the connection black-holed
+# mid-stream) hung the run with no outcome recorded. Plain API calls are
+# bounded with --request-timeout (as the namespace listing already was) and
+# execs with timeout(1); a call that exceeds its bound fails like any other
+# and lands in the existing outcome paths (no-pod / exec-failed /
+# launch-cost=failed), so the outcome contract above holds for hangs too.
+# Override a bound for a slow link (or in tests) with its env var.
+API_TIMEOUT=${BACKFILL_API_TIMEOUT:-30}     # seconds; get ns / pods / deploy
+EXEC_TIMEOUT=${BACKFILL_EXEC_TIMEOUT:-300}  # seconds; evidence tar (large, generous)
+FETCH_TIMEOUT=${BACKFILL_FETCH_TIMEOUT:-60} # seconds; launch-cost and meta execs
+
+# Run a command under timeout(1), naming the bound in the reason when it
+# fired (the message goes to the caller's stderr, so it lands in the .err
+# files the WARN lines quote). Stock macOS has no timeout(1); there the
+# execs run unbounded as before, with the warning below.
+TIMEOUT_BIN=$(command -v timeout || true)
+[ -n "$TIMEOUT_BIN" ] || echo "WARN: timeout(1) not found; kubectl execs run unbounded, so a wedged pod can still hang the run" >&2
+timed() { # seconds cmd...
+  local secs=$1 rc; shift
+  if [ -z "$TIMEOUT_BIN" ]; then
+    "$@"
+    return
+  fi
+  "$TIMEOUT_BIN" "$secs" "$@"
+  rc=$?
+  if [ "$rc" = 124 ]; then
+    echo "timed out after ${secs}s (unresponsive pod or stuck connection?)" >&2
+  fi
+  return "$rc"
+}
+
 # Last lines of a command's saved stderr, for the end of a WARN line.
 reason() { # file
   if [ -s "$1" ]; then printf ': %s' "$(tail -n 3 "$1" | tr '\n' ' ' | cut -c1-300)"; fi
@@ -46,7 +84,7 @@ reason() { # file
 pull() { # ctx ns
   local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status lc rc
   mkdir -p "$dir"
-  pod=$(kubectl --context "$ctx" -n "$ns" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>"$dir/pods.err" | tr ' ' '\n' | grep '^hive-' | head -1 || true)
+  pod=$(kubectl --context "$ctx" -n "$ns" --request-timeout="${API_TIMEOUT}s" get pods -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' 2>"$dir/pods.err" | tr ' ' '\n' | grep '^hive-' | head -1 || true)
   if [ -z "$pod" ]; then
     echo "no-pod" > "$dir/status"
     echo "WARN $ctx/$ns: no Running hive- pod found; not scraped (pod restarting or crashed, or the pod lookup failed?)$(reason "$dir/pods.err")" >&2
@@ -56,7 +94,7 @@ pull() { # ctx ns
   rm -rf "$dir/tree"
   mkdir -p "$dir/tree"
   status=ok
-  if ! kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence' 2>"$dir/exec.err" | tar xzf - -C "$dir/tree" 2>"$dir/tar.err"; then
+  if ! timed "$EXEC_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && tar czf - evidence' 2>"$dir/exec.err" | tar xzf - -C "$dir/tree" 2>"$dir/tar.err"; then
     status=exec-failed
     # kubectl's error first: when it fails, the local tar only complains about empty input
     [ -s "$dir/exec.err" ] || cp "$dir/tar.err" "$dir/exec.err"
@@ -75,7 +113,7 @@ pull() { # ctx ns
     lc=fetched
     rc=0
     # exit 3 from the spoke means "no such file", told apart from exec errors by kubectl's exit code
-    kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && if [ -e launch-cost.json ]; then tar czf - launch-cost.json; else exit 3; fi' >"$dir/launch-cost.tgz" 2>"$dir/launch-cost.err" || rc=$?
+    timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'cd /data && if [ -e launch-cost.json ]; then tar czf - launch-cost.json; else exit 3; fi' >"$dir/launch-cost.tgz" 2>"$dir/launch-cost.err" || rc=$?
     if [ "$rc" = 3 ]; then
       lc=missing
       echo "WARN $ctx/$ns: no /data/launch-cost.json on pod $pod; this hive's records carry no attributed cost (cost.basis=unknown)" >&2
@@ -91,15 +129,15 @@ if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is no
     [ "$lc" = fetched ] || rm -f "$dir/launch-cost.json"
   fi
   echo "$lc" > "$dir/launch-cost"
-  kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>/dev/null || true
-  kubectl --context "$ctx" -n "$ns" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
+  timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>/dev/null || true
+  kubectl --context "$ctx" -n "$ns" --request-timeout="${API_TIMEOUT}s" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
   echo "$ctx" > "$dir/ctx.txt"
   echo "$status" > "$dir/status"
 }
 
 : > "$WORK/namespaces.txt"
 for ctx in $CONTEXTS; do
-  nss=$(kubectl --context "$ctx" --request-timeout=30s get ns -o name | sed 's#namespace/##' | grep '^hive-hosted-' || true)
+  nss=$(kubectl --context "$ctx" --request-timeout="${API_TIMEOUT}s" get ns -o name | sed 's#namespace/##' | grep '^hive-hosted-' || true)
   if [ -z "$nss" ]; then
     echo "WARN $ctx: no hive-hosted-* namespaces found (context unreachable, or no hives hosted there?)" >&2
   fi
