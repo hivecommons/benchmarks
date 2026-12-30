@@ -198,17 +198,37 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn('"source_commit": os.environ.get("GITHUB_SHA"', builder)
 
     def test_push_runs_never_check_freshness(self):
-        # Detect promises it; the freshness steps must really be schedule-only.
+        # Detect promises it for the `pages` workflow; the freshness steps must
+        # really be schedule-only.
         self.assertIn("push runs never check freshness", self.detect)
         build = job_body(self.pages_lines, "build")
         for step in ("Fleet records freshness", "Per-hive freshness"):
             self.assertIn("if: github.event_name == 'schedule'",
                           "\n".join(self.step_body(build, step)), step)
-        # Manual and pull request runs open no issue either: the failure alert
-        # runs on schedule or main pushes only.
+        # Manual and pull request runs of `pages` open no issue either: the
+        # failure alert runs on schedule or main pushes only.
         cond = [l for l in job_body(self.pages_lines, "alert-on-failure") if l.startswith("if:")]
         self.assertIn("github.event_name == 'schedule'", cond[0])
         self.assertIn("github.event_name == 'push'", cond[0])
+
+    def test_manual_live_verify_dispatch_opens_and_closes_issues(self):
+        # #214: Detect says a manually dispatched `live-verify` run opens the
+        # same issues as a scheduled one and closes them on a passing run,
+        # while the "manual runs open no issue" claim holds only for `pages`.
+        # Pin every half: the trigger, the un-gated report/recover jobs, the
+        # schedule-only alert-on-failure, and the scoped runbook sentence.
+        self.assertIn("workflow_dispatch:", "\n".join(self.live_lines))
+        for job in ("report", "recover"):
+            cond = [l for l in job_body(self.live_lines, job) if l.startswith("if:")]
+            self.assertTrue(cond, job)
+            self.assertNotIn("github.event_name", cond[0],
+                             "%s must stay un-gated: a manual dispatch opens and closes too" % job)
+        alert = [l for l in job_body(self.live_lines, "alert-on-failure") if l.startswith("if:")]
+        self.assertIn("github.event_name == 'schedule'", alert[0])
+        flat = " ".join(self.detect.split())
+        self.assertIn("In the `pages` workflow, manual and pull request runs open no issue", flat)
+        self.assertIn("a manually dispatched run opens the same issues as a scheduled one", flat)
+        self.assertIn("closes the same ones a scheduled pass closes", flat)
 
     def test_served_site_age_threshold_matches_the_workflow(self):
         # Detect says the served index is flagged "older than 26h"; the workflow
@@ -271,6 +291,38 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("one hive never published case below", bullet)
         self.assertIn("- One hive never published:", self.detect)
         self.assertIn("one hive never published", "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
+
+    def test_backfill_exit_conditions_are_pinned_to_the_script(self):
+        # #216: the Detect paragraph tells on-call what a nonzero exit from
+        # the manual backfill means before they investigate the hive itself.
+        # The script exits 1 in four cases; the runbook must name each one,
+        # so a new exit (the #179 launch-cost failure was the first to be
+        # left off the list) cannot silently strand the operator on a
+        # two-condition contract.
+        script = read(os.path.join(REPO, "scripts", "backfill-from-cluster.sh"))
+        seg = self.detect.split("manual backfill", 1)[1].split("The data cannot say", 1)[0]
+        flat = " ".join(seg.split())
+        # Each exit-1 site prints an ERROR line naming its condition; the
+        # runbook paragraph must name it too.
+        for err, claim in (
+            ("ERROR: no hive-hosted-* namespaces matched on any context",
+             "no hive-hosted-* namespace matched at all"),
+            ("ERROR: scrape incomplete, no evidence from:",
+             "a namespace matched but produced no evidence"),
+            ("ERROR $ctx/$ns: convert-evidence.py failed",
+             "`convert-evidence.py` failed for a namespace"),
+            ("ERROR: launch-cost fetch failed for:",
+             "the launch-cost fetch failed for a namespace that scraped ok"),
+        ):
+            self.assertIn(err, script, err)
+            self.assertIn(claim, flat, claim)
+        # Every exit-1 site is named above: a fifth exit fails here until
+        # the runbook lists it.
+        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 4)
+        # The launch-cost exit is the one case where the records exist: the
+        # paragraph must say so, or on-call re-scrapes a healthy hive.
+        self.assertIn("records were still written, but without attributed cost", flat)
+        self.assertIn("fleet-median", flat)
 
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
