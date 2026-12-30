@@ -14,7 +14,7 @@
 # fail the build.
 #
 # Requires jq. Validation uses python3 + jsonschema (scripts/validate.py;
-# `pip install --require-hashes -r requirements-ci.txt`, Python 3.11+).
+# `pip install --require-hashes -r requirements-ci.txt`, Python 3.12+).
 # Set SKIP_VALIDATE=1 to skip validation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,7 +38,7 @@ trap 'rm -f "$QUARANTINE"' EXIT
 
 if [ "${SKIP_VALIDATE:-0}" != "1" ]; then
   if ! command -v python3 >/dev/null || ! python3 -c 'import jsonschema' 2>/dev/null; then
-    echo "python3 with jsonschema is required for validation: pip install --require-hashes -r requirements-ci.txt (Python 3.11+; or set SKIP_VALIDATE=1 to bypass)" >&2
+    echo "python3 with jsonschema is required for validation: pip install --require-hashes -r requirements-ci.txt (Python 3.12+; or set SKIP_VALIDATE=1 to bypass)" >&2
     exit 1
   fi
   # Suffix-free template outside the repo: BSD/macOS mktemp does not expand a

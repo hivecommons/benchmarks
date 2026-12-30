@@ -257,7 +257,7 @@ because that commit usually holds the cause.
 | `deploy` (with `build` green) | GitHub Pages or Actions side, or the `github-pages` environment settings. | Check <https://www.githubstatus.com/>, then re-run the job. |
 
 Reproduce the build locally, the same way CI runs it (CI uses Python 3.12; the pinned
-requirements need 3.11 or newer):
+requirements need 3.12 or newer):
 
 ```sh
 pip install --require-hashes -r requirements-ci.txt
