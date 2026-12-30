@@ -151,6 +151,51 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(len(r.quarantine), 1)
         self.assertGreaterEqual(len(r.quarantine[0]["errors"]), 2)
 
+    def test_error_lines_do_not_publish_record_values(self):
+        # #221: jsonschema's message embeds the failing value verbatim — for
+        # the consent rule the whole task object, un-consented repo name
+        # included — and the lines built from it reach the public CI log and
+        # the alert-on-quarantine issue. The rendering must carry the path
+        # and the schema-side constraint only; the record itself is found by
+        # id in data/ (runbooks/pages-deploy-failed.md).
+        rec = self.sample()[0]
+        rec["task"]["repo"] = "secret-org/private-repo-name"
+        rec["task"]["sneaky_extra"] = "secret-org/private-repo-name"
+        rec["agent"]["harness"] = "claude-secret"
+        rec["published_at"] = "not-a-date"
+        r = run([rec], quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.quarantine), 1)
+        published = r.stderr + json.dumps(r.quarantine)
+        self.assertNotIn("secret-org/private-repo-name", published)
+        self.assertNotIn("sneaky_extra", published)
+        self.assertNotIn("claude-secret", published)
+        self.assertNotIn("not-a-date", published)
+        # the bounded parts stay: the path and the constraint, not the value
+        self.assertIn("task: must not carry 'repo' here", r.stderr)
+        self.assertIn("task: has properties the schema does not allow", r.stderr)
+        self.assertIn("agent/harness: is not one of the allowed values", r.stderr)
+        self.assertIn("published_at: does not match the required pattern", r.stderr)
+        paths = {e["path"] for e in r.quarantine[0]["errors"]}
+        self.assertIn("task", paths)
+        self.assertIn("agent/harness", paths)
+        self.assertIn("published_at", paths)
+
+    def test_missing_required_properties_are_reported_once(self):
+        # jsonschema emits one error per missing property; the value-free
+        # rendering names the whole missing set, so the per-property
+        # duplicates collapse into a single line (and a single quarantine
+        # entry) per path.
+        rec = self.sample()[0]
+        for field in ("outcome", "agent", "model"):
+            del rec[field]
+        r = run([rec], quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("is missing required property 'agent', 'model', 'outcome'", r.stderr)
+        self.assertIn("1 errors", r.stdout)
+        self.assertEqual(len(r.quarantine), 1)
+        self.assertEqual(len(r.quarantine[0]["errors"]), 1)
+
     def test_quarantine_fails_on_a_record_without_a_usable_id(self):
         # build-index.py excludes by id; a record without one cannot be kept
         # out of the index, so the build must fail rather than publish it.
