@@ -90,8 +90,13 @@ class LoadBundlesTest(unittest.TestCase):
                                   ("c.json", "{not json"), ("d.json", json.dumps({"repo": "acme/widgets"}))):
                 with open(os.path.join(p, name), "w") as f:
                     f.write(content)
-            groups, bad = ce.load_bundles(d)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                groups, bad = ce.load_bundles(d)
             self.assertEqual(bad, 2)
+            lines = sorted(err.getvalue().splitlines())
+            self.assertEqual(lines, [os.path.join(p, "c.json") + ": invalid JSON",
+                                     os.path.join(p, "d.json") + ": missing repo or number"])
             self.assertEqual(len(groups[("acme/widgets", 7)]), 2)
 
 

@@ -97,18 +97,28 @@ def worst_verdict(verdicts):
     return best or "none"
 
 
+MAX_BAD_LINES = 500  # bound stderr noise; bundles_bad=N in the summary line stays exact
+
+
 def load_bundles(root):
     groups = collections.defaultdict(list)
     bad = 0
+
+    def drop(path, why):
+        nonlocal bad
+        bad += 1
+        if bad <= MAX_BAD_LINES:
+            print(f"{path}: {why}", file=sys.stderr)
+
     for path in glob.iglob(os.path.join(root, "*", "*", "*", "*.json")):
         try:
             with open(path) as f:
                 b = json.load(f)
         except (OSError, ValueError):
-            bad += 1
+            drop(path, "invalid JSON")
             continue
         if not b.get("repo") or not b.get("number"):
-            bad += 1
+            drop(path, "missing repo or number")
             continue
         groups[(b["repo"], int(b["number"]))].append(b)
     return groups, bad
