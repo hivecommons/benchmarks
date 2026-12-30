@@ -23,7 +23,7 @@ body:
           required: true
         - label: No GitHub logins, prompts, transcripts, finding text, file paths or session ids
           required: true
-        - label: The hive owner opted in to publication
+        - label: The records are anonymized (no repo, no org, no people) and the hive owner has not opted out of publication (`benchmarks.publish: false`)
           required: true
   - type: input
     id: hive
