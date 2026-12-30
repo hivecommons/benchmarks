@@ -88,15 +88,16 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         # on-call cannot triage; a Detect bullet without a workflow is fiction.
         opened = alert_titles(self.pages_lines) | alert_titles(self.live_lines)
         self.assertEqual(set(t for t, _ in self.detect_bullets()), opened)
-        self.assertIn("Eight issues can open on their own", self.detect)
-        self.assertEqual(len(opened), 8)
+        self.assertIn("Nine issues can open on their own", self.detect)
+        self.assertEqual(len(opened), 9)
 
     def test_repeat_comment_behavior_of_every_alert_job(self):
         # The After-the-incident paragraph tells on-call to check an open issue's
         # comments for a second outage. Which jobs actually comment on a repeat
         # failure is workflow structure, not prose: pin it per job.
         for name in ("alert-on-failure", "alert-on-stale", "alert-on-pricing-drift",
-                     "alert-on-hive-ports-drift", "alert-on-quarantine"):
+                     "alert-on-hive-ports-drift", "alert-on-quarantine",
+                     "alert-on-alert-failure"):
             self.assertIn("gh issue comment", "\n".join(job_body(self.pages_lines, name)), name)
         self.assertNotIn("gh issue comment",
                          "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
@@ -122,8 +123,9 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("- name: Per-hive freshness", "\n".join(self.pages_lines))
 
     def test_closes_list_matches_the_recover_jobs(self):
-        # "The `pages` workflow closes six of the alert issues": the six titles
-        # the runbook lists must be exactly the titles the recover-* jobs close.
+        # "The `pages` workflow closes seven of the alert issues": the seven
+        # titles the runbook lists must be exactly the titles the recover-*
+        # jobs close.
         closes = re.findall(r"^- `([^`]+)` closes", self.after, re.M)
         recovered = set()
         for name in job_names(self.pages_lines):
@@ -131,7 +133,27 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                 recovered |= set(re.findall(r'title="([^"]+)"',
                                             "\n".join(job_body(self.pages_lines, name) or [])))
         self.assertEqual(set(closes), recovered)
-        self.assertEqual(len(closes), 6)
+        self.assertEqual(len(closes), 7)
+
+    def test_alert_job_failure_claims_pin_the_watchers(self):
+        # #235: `failure()` in a job-level `if` sees only the job's direct
+        # needs, so `pages: build or deploy failed` (needs build and deploy)
+        # cannot cover a red alert-on-* or recover-* job. The runbook must
+        # scope that bullet to build and deploy, route an alert-job failure to
+        # its own title, and say what is at stake while the job is red.
+        build_deploy = " ".join(dict(self.detect_bullets())["pages: build or deploy failed"].split())
+        self.assertIn("failed in its `build` or `deploy` job", build_deploy)
+        self.assertIn("opens `pages: an alert job failed`", build_deploy)
+        alert = " ".join(dict(self.detect_bullets())["pages: an alert job failed"].split())
+        self.assertIn("an `alert-on-*` or `recover-*` job", alert)
+        self.assertIn("(`alert-on-alert-failure`)", alert)
+        self.assertIn("up to 24h", alert)
+        self.assertIn("suppresses the next alert of its class", alert)
+        # The failure and its recovery must both be documented in After the
+        # incident, with the job that closes named as the one that opens.
+        self.assertIn("`pages: an alert job failed` closes when a scheduled or `main` push run",
+                      " ".join(self.after.split()))
+        self.assertIn("(`recover-alert-failure`)", self.after)
 
     def test_live_verify_closes_its_own_two(self):
         closed = set(re.findall(r'close_issue "([^"]+)"', "\n".join(self.live_lines)))

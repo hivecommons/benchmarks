@@ -24,10 +24,23 @@ that introduces an invalid record is red rather than silently incomplete.
 
 ## Detect
 
-Eight issues can open on their own. Each links the run that opened it:
+Nine issues can open on their own. Each links the run that opened it:
 
 - `pages: build or deploy failed`: a scheduled or `main` push run of `pages`
-  failed (`alert-on-failure`). Go to [Triage](#triage).
+  failed in its `build` or `deploy` job (`alert-on-failure`; a run that fails
+  in an alert or recover job instead opens `pages: an alert job failed`, the
+  next bullet). Go to [Triage](#triage).
+- `pages: an alert job failed`: a scheduled or `main` push run of `pages`
+  failed in one of the jobs that open or close the issues on this page — an
+  `alert-on-*` or `recover-*` job — through a `gh` API error, an
+  `issues: write` permissions regression or a `jq` change
+  (`alert-on-alert-failure`). While that job is red its alerts open or close
+  no issue: the nightly-only ones (stale fleet records, silent hives, pricing
+  drift, hive-ports drift) can then wait up to 24h, and an issue left open
+  suppresses the next alert of its class. Open the linked run
+  (`gh run view <run-id> --repo hivecommons/benchmarks --log-failed`), fix the
+  failing job, and check the site and the open issues by hand per
+  [Detect](#detect) until the run is green again.
 - `benchmarks: records quarantined from the index`: a scheduled or `main` push
   run of `pages` found records under `data/` that do not match
   `schema/result.schema.json` and excluded them from `data/index.json`
@@ -422,7 +435,7 @@ so the fix stays.
 
 ## After the incident
 
-The `pages` workflow closes six of the alert issues, with a comment
+The `pages` workflow closes seven of the alert issues, with a comment
 linking the recovering run:
 
 - `pages: build or deploy failed` closes when a scheduled or `main` push run
@@ -441,6 +454,9 @@ linking the recovering run:
   check-in (`--dormant-days`), and no never-published hive is alerted. Dormancy is the check's own wind-down determination, and
   where a consent-opted-out hive that is not in contact with the hub ends up,
   because it publishes no org or repo name its owner could be addressed by.
+- `pages: an alert job failed` closes when a scheduled or `main` push run
+  completes with none of its alert or recover jobs failed
+  (`recover-alert-failure`).
 
 While one of the `pages` workflow's alert issues or `benchmarks: live-verify
 run failed` is open, a repeat failure comments its run URL on the existing
