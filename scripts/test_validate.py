@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -11,7 +12,7 @@ SCHEMA = os.path.join(ROOT, "schema", "result.schema.json")
 SAMPLE = os.path.join(ROOT, "data", "sample", "hivecommons-2026-11-synthetic.json")
 
 
-def run(records, quarantine=False):
+def run(records, quarantine=False, env=None):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "records.json")
         with open(path, "w") as f:
@@ -20,7 +21,8 @@ def run(records, quarantine=False):
         qpath = os.path.join(d, "quarantine.json")
         if quarantine:
             cmd += ["--quarantine", qpath]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              env=None if env is None else {**os.environ, **env})
         if quarantine:
             with open(qpath) as f:
                 proc.quarantine = json.load(f)
@@ -232,6 +234,86 @@ class ValidateTest(unittest.TestCase):
         r = run([rec])
         self.assertEqual(r.returncode, 1)
         self.assertIn("?: <root>:", r.stderr)
+
+
+class ParallelValidateTest(unittest.TestCase):
+    """#223: large inputs validate across worker processes; the result must
+    be exactly what a serial run reports, in input order."""
+
+    def many(self):
+        with open(SAMPLE) as f:
+            sample = json.load(f)
+        sys.path.insert(0, HERE)
+        try:
+            import validate
+        finally:
+            sys.path.remove(HERE)
+        # More than PARALLEL_MIN, spread over several chunks, with failures
+        # placed in different chunks so a reordering would show.
+        n = validate.PARALLEL_MIN + 3 * validate.CHUNK + 7
+        recs = []
+        for i in range(n):
+            rec = json.loads(json.dumps(sample[i % len(sample)]))
+            rec["id"] = f"rec-{i:06d}"
+            recs.append(rec)
+        for i in (n - 1, 3, validate.CHUNK + 1, 2 * validate.CHUNK + 5):
+            del recs[i]["outcome"]
+        recs[validate.CHUNK + 1]["schema_version"] = "not-a-version"
+        recs[validate.PARALLEL_MIN + 1]["published_at"] = "yesterday"
+        return recs
+
+    def outputs(self, recs, jobs, quarantine=True):
+        r = run(recs, quarantine=quarantine, env={"VALIDATE_JOBS": jobs})
+        stdout = r.stdout.split(" quarantined to ")[0]  # the path is per-run
+        return r.returncode, stdout, r.stderr, r.quarantine
+
+    def test_parallel_matches_serial_in_input_order(self):
+        recs = self.many()
+        serial = self.outputs(recs, "1")
+        parallel = self.outputs(recs, "3")
+        self.assertEqual(parallel, serial)
+        rc, stdout, stderr, quarantine = parallel
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn(f"validated {len(recs)} records, 7 errors, 5", stdout)
+        # quarantine entries and error lines follow input order
+        ids = [e["id"] for e in quarantine]
+        self.assertEqual(ids, sorted(ids))
+        self.assertEqual(len(ids), 5)
+        line_ids = [line.split(":")[0] for line in stderr.splitlines()]
+        self.assertEqual(line_ids, sorted(line_ids))
+
+    def test_parallel_fail_closed_without_quarantine(self):
+        rc, stdout, stderr, _ = self.outputs(self.many(), "2", quarantine=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("7 errors", stdout)
+        self.assertEqual(len(stderr.splitlines()), 7)
+
+    def test_parallel_fails_on_a_record_without_a_usable_id(self):
+        recs = self.many()
+        recs[-1]["id"] = ""
+        rc, _, stderr, quarantine = self.outputs(recs, "2")
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot be quarantined", stderr)
+        self.assertIn("?: <root>:", stderr)
+        self.assertNotIn("", [e["id"] for e in quarantine])
+        self.assertEqual(len(quarantine), 4)
+
+    def test_jobs_setting(self):
+        sys.path.insert(0, HERE)
+        try:
+            import validate
+        finally:
+            sys.path.remove(HERE)
+        cases = (("4", 4), ("0", 1), ("-2", 1), ("lots", 1))
+        for raw, want in cases:
+            with self.subTest(raw=raw), unittest.mock.patch.dict(os.environ, {"VALIDATE_JOBS": raw}):
+                self.assertEqual(validate.jobs(), want)
+        for raw in ("", "  "):
+            with self.subTest(raw=raw), unittest.mock.patch.dict(os.environ, {"VALIDATE_JOBS": raw}):
+                self.assertGreaterEqual(validate.jobs(), 1)
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("VALIDATE_JOBS", None)
+            self.assertEqual(validate.jobs(), len(os.sched_getaffinity(0)))
 
 
 if __name__ == "__main__":
