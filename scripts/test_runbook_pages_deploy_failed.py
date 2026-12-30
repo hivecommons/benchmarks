@@ -292,6 +292,38 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("- One hive never published:", self.detect)
         self.assertIn("one hive never published", "\n".join(job_body(self.pages_lines, "alert-on-silent-hives")))
 
+    def test_backfill_exit_conditions_are_pinned_to_the_script(self):
+        # #216: the Detect paragraph tells on-call what a nonzero exit from
+        # the manual backfill means before they investigate the hive itself.
+        # The script exits 1 in four cases; the runbook must name each one,
+        # so a new exit (the #179 launch-cost failure was the first to be
+        # left off the list) cannot silently strand the operator on a
+        # two-condition contract.
+        script = read(os.path.join(REPO, "scripts", "backfill-from-cluster.sh"))
+        seg = self.detect.split("manual backfill", 1)[1].split("The data cannot say", 1)[0]
+        flat = " ".join(seg.split())
+        # Each exit-1 site prints an ERROR line naming its condition; the
+        # runbook paragraph must name it too.
+        for err, claim in (
+            ("ERROR: no hive-hosted-* namespaces matched on any context",
+             "no hive-hosted-* namespace matched at all"),
+            ("ERROR: scrape incomplete, no evidence from:",
+             "a namespace matched but produced no evidence"),
+            ("ERROR $ctx/$ns: convert-evidence.py failed",
+             "`convert-evidence.py` failed for a namespace"),
+            ("ERROR: launch-cost fetch failed for:",
+             "the launch-cost fetch failed for a namespace that scraped ok"),
+        ):
+            self.assertIn(err, script, err)
+            self.assertIn(claim, flat, claim)
+        # Every exit-1 site is named above: a fifth exit fails here until
+        # the runbook lists it.
+        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 4)
+        # The launch-cost exit is the one case where the records exist: the
+        # paragraph must say so, or on-call re-scrapes a healthy hive.
+        self.assertIn("records were still written, but without attributed cost", flat)
+        self.assertIn("fleet-median", flat)
+
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):
