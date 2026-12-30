@@ -226,6 +226,8 @@ gh run list --repo hivecommons/benchmarks --workflow pages --limit 10
 
 On `push` runs, `cancelled` is normal: the `pages` concurrency group keeps
 only the newest pending run. `failure` on `push` or `schedule` is the problem.
+The exception is a run you re-ran for a [Rollback](#rollback): `cancelled` there
+means the rollback did not deploy.
 
 ## Triage
 
@@ -365,6 +367,31 @@ gh run list --repo hivecommons/benchmarks --workflow pages --branch main --event
 gh run rerun <good-run-id> --repo hivecommons/benchmarks
 ```
 
+The re-run may never start. While another `pages` run is in progress it waits
+as the pending run of the `pages` concurrency group, and the next push to
+`main` cancels it. Fleet commits often land seconds apart, so do not assume it
+deployed. Wait for it to finish:
+
+```sh
+gh run watch <good-run-id> --repo hivecommons/benchmarks --exit-status
+```
+
+If it ends `cancelled`, issue the same `gh run rerun` again and watch it again.
+Keep the run id: a cancelled re-run no longer shows up in the
+`--status success` list above.
+
+When it ends `success`, check that the site serves the good commit. The two
+values must be equal:
+
+```sh
+gh run view <good-run-id> --repo hivecommons/benchmarks --json headSha --jq .headSha
+curl -sL https://hivecommons.dev/benchmarks/data/index.json | jq -r .source_commit
+```
+
+The rollback is in place only then. `source_commit` is the good run's commit
+here, not the `main` head. If it is a newer commit, a later push has already
+deployed over the rollback.
+
 This is temporary. The next push to `main` (at the latest the next hourly
 fleet commit) deploys `main` again. Revert the bad change on `main` with a PR
 so the fix stays.
@@ -373,7 +400,8 @@ so the fix stays.
 
 - The latest `pages` run on `main` is `success` and includes the `deploy` job.
 - The live `data/index.json` has `source_commit` equal to the `main` head
-  that deployed, and a fresh `generated_at`.
+  that deployed, and a fresh `generated_at`. After a rollback it equals the
+  good run's commit instead (see [Rollback](#rollback)).
 - The "last updated" line on the site matches `latest_published_at`, and the
   hive count and record count look plausible next to the previous deploy.
 - `benchmarks: records quarantined from the index` is closed, or open with a

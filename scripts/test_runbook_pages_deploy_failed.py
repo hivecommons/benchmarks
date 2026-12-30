@@ -168,6 +168,35 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("if: github.event_name != 'pull_request'",
                       job_body(self.pages_lines, "deploy"))
 
+    def test_rollback_confirms_the_rerun_deployed(self):
+        # #210: a re-run waits in the `pages` concurrency group, where the next
+        # push cancels it, so Rollback must warn, watch the re-run, and compare
+        # the served commit with the good run's (not with main's head).
+        _, group = block(self.pages_lines, 0, "concurrency:")
+        self.assertIn("group: ${{ github.event_name == 'pull_request' && "
+                      "format('pages-pr-{0}', github.event.pull_request.number) || 'pages' }}", group)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", group)
+        # `queue: max` would keep up to 100 pending runs and make the warning false.
+        self.assertFalse([l for l in group if l.startswith("queue:")])
+        rollback = self.runbook.split("## Rollback", 1)[1].split("\n## ", 1)[0]
+        flat = " ".join(rollback.split())
+        self.assertIn("the pending run of the `pages` concurrency group, and the next push to "
+                      "`main` cancels it", flat)
+        self.assertIn("If it ends `cancelled`, issue the same `gh run rerun` again", flat)
+        steps = ["gh run rerun <good-run-id>", "gh run watch <good-run-id>",
+                 "gh run view <good-run-id>", "| jq -r .source_commit"]
+        at = [rollback.find("\n" + s) if s.startswith("gh") else rollback.find(s) for s in steps]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at))
+        self.assertIn("--exit-status", rollback)
+        self.assertIn("--json headSha", rollback)
+        # Detect calls `cancelled` normal; it must except the rollback re-run.
+        self.assertIn("`cancelled` there means the rollback did not deploy",
+                      " ".join(self.detect.split()))
+        # source_commit is the run's own commit, which a re-run keeps.
+        builder = read(os.path.join(REPO, "scripts", "build-index.py"))
+        self.assertIn('"source_commit": os.environ.get("GITHUB_SHA"', builder)
+
     def test_push_runs_never_check_freshness(self):
         # Detect promises it for the `pages` workflow; the freshness steps must
         # really be schedule-only.
