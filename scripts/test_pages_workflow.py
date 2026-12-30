@@ -248,6 +248,13 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("QUARANTINED: ${{ needs.build.outputs.quarantined }}",
                       "\n".join(alert))
 
+    def test_every_referenced_build_output_is_declared(self):
+        # An undeclared job output reads as the empty string, silently (#195).
+        declared = {l.split(":", 1)[0] for l in self.job("build") if re.match(r"\w+:", l)}
+        used = set(re.findall(r"needs\.build\.outputs\.(\w+)", "\n".join(self.lines)))
+        self.assertIn("quarantined_count", used)
+        self.assertEqual(sorted(used - declared), [], "needs.build.outputs.* not declared in build outputs")
+
     def test_recover_quarantine_wired_to_quarantine_output(self):
         self.assertTrue(any(l.startswith("quarantined:") for l in self.job("build")))
         cond = self._recover("recover-quarantine")
