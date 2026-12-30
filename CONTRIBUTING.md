@@ -31,6 +31,7 @@
   `node --test --experimental-test-coverage --test-coverage-include=site/app.js --test-coverage-lines=90 site/*.test.js`
   with a 90% line-coverage floor over `site/app.js`; Node 18+ and python3, no other dependencies) and
   `scripts/check-no-temp-artifacts.sh` (fails if temp or scratch artifacts are committed).
+* Previewing `site/` locally: the `schema/pricing.json` links on the page only resolve in the deployed layout, where `.github/workflows/pages.yml` copies `schema/` into `_site/schema/`. Served straight from `site/`, they 404; that is expected.
 * `python3 scripts/check-freshness.py` (after `scripts/build-index.sh`) exits 1 when the newest
   real fleet record in `data/index.json` is more than 24 hours old (`--max-age-hours` to change),
   which means the hub has stopped publishing. With `--per-hive` it checks each hive's own newest
