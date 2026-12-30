@@ -42,7 +42,10 @@ The leaderboard covers four task kinds:
 | Retries | Σ retries ÷ records. |
 
 The 14-day revert rate covers only merges whose 14-day window has closed: a PR merged less than 14
-days before the index build is left out of both numerator and denominator.
+days before the index build is left out of both numerator and denominator. A record that says
+`reverted_within_14d: false` also counts only when it was published at least 14 days after
+`merged_at`, because the exporter writes `false` for "no revert linked yet" and an earlier export
+cannot have observed the window; a recorded revert (`true`) counts whenever it was observed.
 
 Rates carry a 95% Wilson score interval and their n.
 

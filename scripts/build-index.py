@@ -77,6 +77,15 @@ def _hive_id(r):
     return src.get("hive_id") if isinstance(src, dict) else None
 
 
+def observed_after_window(merged_at, published_at):
+    """True when published_at is at least 14 days after merged_at (METHODOLOGY.md section 2)."""
+    fmt = "%Y-%m-%dT%H:%M:%SZ"  # schema pins this form
+    try:
+        return dt.datetime.strptime(published_at, fmt) >= dt.datetime.strptime(merged_at, fmt) + dt.timedelta(days=14)
+    except (TypeError, ValueError):
+        return False
+
+
 def collapse_republished(recs):
     """Keep only the latest re-publish of a record from the same hive.
 
@@ -228,7 +237,10 @@ def main():
                 c["cost_merged"] += 1
                 c["cost_merged_usd"] += cost["usd_est"]
         window_closed = out.get("pr_merged") and out.get("merged_at") and out["merged_at"] <= revert_cutoff
-        if window_closed and q.get("reverted_within_14d") in (True, False):
+        # the exporter writes false for "no revert linked yet", so false only counts when the
+        # record was published after its window closed; a recorded revert (true) always counts
+        if window_closed and (q.get("reverted_within_14d") is True
+                              or (q.get("reverted_within_14d") is False and observed_after_window(out["merged_at"], r["published_at"]))):
             c["revert_n"] += 1
             c["reverted"] += 1 if q["reverted_within_14d"] else 0
         c["interventions"] += out.get("human_interventions", 0) or 0

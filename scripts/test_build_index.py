@@ -353,12 +353,25 @@ class MainTest(unittest.TestCase):
         def merged(rid, days_ago, reverted):
             at = (now - dt.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
             return record(rid, outcome={"pr_opened": True, "pr_merged": True, "merged_at": at},
+                          published_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                           quality={"reverted_within_14d": reverted})
 
         with tempfile.TemporaryDirectory() as d:
             write(d, "x.json", [merged("old", 15, False), merged("new-ok", 13, False), merged("new-reverted", 13, True)])
             _, idx, _ = run_main(d)
         self.assertEqual((sum(c["revert_n"] for c in idx["cells"]), sum(c["reverted"] for c in idx["cells"])), (1, 0))
+
+    def test_revert_false_counts_only_when_observed_after_window(self):
+        merged_at = "2026-03-01T00:00:00Z"
+        out = {"pr_opened": True, "pr_merged": True, "merged_at": merged_at}
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [
+                record("at-merge", outcome=out, published_at="2026-03-01T01:00:00Z", quality={"reverted_within_14d": False}),
+                record("after-window", outcome=out, published_at="2026-03-16T00:00:00Z", quality={"reverted_within_14d": False}),
+                record("early-revert", outcome=out, published_at="2026-03-02T00:00:00Z", quality={"reverted_within_14d": True}),
+            ])
+            _, idx, _ = run_main(d)
+        self.assertEqual((sum(c["revert_n"] for c in idx["cells"]), sum(c["reverted"] for c in idx["cells"])), (2, 1))
 
     def test_issue_fix_size_bucket_in_cell_grain(self):
         # METHODOLOGY.md §1 (#144): the site ranks an issue-fix record only
