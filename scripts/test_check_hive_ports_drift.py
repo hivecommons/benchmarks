@@ -342,7 +342,9 @@ class FetchGuardTest(unittest.TestCase):
                          "https://raw.githubusercontent.com/o/r/v6/p.go")
 
     def test_fetch_reads_the_source(self):
-        with mock.patch.object(chp.urllib.request, "urlopen") as u:
+        # urlopen is patched on urllib.request itself: the guarded fetch the
+        # checker uses now lives in fetchlib (scripts/fetchlib.py, #238).
+        with mock.patch("urllib.request.urlopen") as u:
             u.return_value.__enter__.return_value.read.return_value = b"package x"
             self.assertEqual(chp.fetch("https://github.com/o/r/blob/v1/p.go"), "package x")
             self.assertEqual(u.call_args[0][0], "https://raw.githubusercontent.com/o/r/v1/p.go")

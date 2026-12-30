@@ -20,13 +20,13 @@ import os
 import re
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
+
+from fetchlib import fetch, raw_url
 
 PRICING_PATH = os.path.join(os.path.dirname(__file__), "..", "schema", "pricing.json")
 # schema/pricing.json's "source" field is repo content, editable by any PR
-# (including from forks); only ever fetch it from GitHub to avoid SSRF.
-ALLOWED_FETCH_HOSTS = {"github.com", "raw.githubusercontent.com"}
+# (including from forks); fetch() only ever fetches it from GitHub to avoid
+# SSRF (scripts/fetchlib.py, shared with the ports drift check).
 FIELDS = {
     "InputPerMTok": "input_per_mtok",
     "OutputPerMTok": "output_per_mtok",
@@ -68,20 +68,6 @@ def compare(go_models, json_models):
             if g is None or j is None or abs(g - j) > 1e-9:
                 msgs.append("model %s %s: pricing.go=%s pricing.json=%s" % (k, f, g, j))
     return msgs
-
-
-def raw_url(url):
-    m = re.match(r"https://github\.com/([^/]+/[^/]+)/blob/(.+)$", url)
-    return "https://raw.githubusercontent.com/%s/%s" % m.groups() if m else url
-
-
-def fetch(url):
-    url = raw_url(url)
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FETCH_HOSTS:
-        raise ValueError("refusing to fetch non-GitHub source: %s" % url)
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return r.read().decode("utf-8")
 
 
 def main(argv=None):

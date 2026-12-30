@@ -36,23 +36,22 @@ import os
 import re
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
 
 import costlib
 import modelid
+from fetchlib import fetch, raw_url
 
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "..", "schema", "result.schema.json")
 CONVERTER_PATH = os.path.join(os.path.dirname(__file__), "convert-evidence.py")
 # The hive sources this check reads. Like the "source" field of
-# schema/pricing.json they are repo content, editable by any PR; only ever
-# fetch them from GitHub to avoid SSRF.
+# schema/pricing.json they are repo content, editable by any PR; fetch()
+# only ever fetches them from GitHub to avoid SSRF (scripts/fetchlib.py,
+# shared with the pricing drift check).
 HIVE_REPO = "hivecommons/hive"
 HIVE_REF = "v6"
 MODEL_FAMILY_TEST_URL = "https://github.com/%s/blob/%s/src/pkg/modelfamily/modelfamily_test.go" % (HIVE_REPO, HIVE_REF)
 PRICING_TEST_URL = "https://github.com/%s/blob/%s/src/pkg/tokens/pricing_test.go" % (HIVE_REPO, HIVE_REF)
 CONVERT_URL = "https://github.com/%s/blob/%s/src/pkg/evidence/benchmarks/convert.go" % (HIVE_REPO, HIVE_REF)
-ALLOWED_FETCH_HOSTS = {"github.com", "raw.githubusercontent.com"}
 
 # hive's modelfamily tests spell the sentinel ids as constants.
 _RESOLVED_CONSTS = {"Auto": "auto", "Unknown": "unknown"}
@@ -274,20 +273,6 @@ def compare_harnesses(known, enum, converter):
     for h in sorted(converter - known):
         msgs.append("harness %r is in convert-evidence.py HARNESSES but not in hive convert.go" % h)
     return msgs
-
-
-def raw_url(url):
-    m = re.match(r"https://github\.com/([^/]+/[^/]+)/blob/(.+)$", url)
-    return "https://raw.githubusercontent.com/%s/%s" % m.groups() if m else url
-
-
-def fetch(url):
-    url = raw_url(url)
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FETCH_HOSTS:
-        raise ValueError("refusing to fetch non-GitHub source: %s" % url)
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return r.read().decode("utf-8")
 
 
 def main(argv=None):
