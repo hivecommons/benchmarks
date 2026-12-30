@@ -206,6 +206,18 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(self.records()[0]["cost"]["basis"], "unknown")
 
+    def test_failed_conversion_names_the_namespace_and_fails_the_run(self):
+        self.assertEqual(self.run_sh().returncode, 0)
+        # a truncated pre-existing month file makes convert-evidence.py exit 1
+        month = self.fleet_files()[0]
+        with open(month, "w") as f:
+            f.write("[{")
+        p = self.run_sh()   # same --work dir
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("ERROR mock-ctx/hive-hosted-alpha: convert-evidence.py failed", p.stderr)
+        self.assertIn(month, p.stderr)   # the converter's own stderr is shown
+        self.assertNotIn("done; run", p.stderr)
+
     def visibility(self, is_private, **extra):
         repo = {"nameWithOwner": "acme/widgets", "isPrivate": is_private}
         return json.dumps(dict({"data": {"r1": repo}}, **extra))
