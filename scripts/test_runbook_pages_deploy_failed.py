@@ -230,8 +230,11 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         # the builder must really quarantine (not fail) and the workflow must
         # really set FAIL_ON_QUARANTINE on pull_request runs.
         bullet = dict(self.detect_bullets())["benchmarks: records quarantined from the index"]
-        self.assertIn("`<id>: <path>: <message>`", bullet)
-        self.assertIn("Pull request runs fail instead of quarantining", bullet)
+        # The bullet is hard-wrapped prose; flatten it so a rewrap cannot
+        # strand a claim across lines (as the After-the-incident test does).
+        flat = " ".join(bullet.split())
+        self.assertIn("`<id>: <path>: <message>`", flat)
+        self.assertIn("Pull request runs fail instead of quarantining", flat)
         builder = read(os.path.join(REPO, "scripts", "build-index.sh"))
         self.assertIn("FAIL_ON_QUARANTINE", builder)
         self.assertIn("--quarantine", builder)
