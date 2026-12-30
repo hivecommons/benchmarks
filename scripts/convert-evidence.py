@@ -66,15 +66,13 @@ def iso(t):
 
 
 def provider_of(model: str) -> str:
-    m = (model or "").lower()
-    if "/" in m:
-        return m.split("/", 1)[0]
-    # modelid.VENDOR_FAMILIES is the only family -> vendor table; longest
-    # prefix first so a family never shadows a longer one it prefixes.
-    for pfx in sorted(modelid.VENDOR_FAMILIES, key=len, reverse=True):
-        if m.startswith(pfx):
-            return modelid.VENDOR_FAMILIES[pfx]
-    return "unknown"
+    """Vendor of a raw model id, from the one attribution rule the repo
+    documents (docs/INVENTORY.md: model.provider via modelfamily): modelid
+    (the port of hive's pkg/modelfamily.Resolve). Gateway prefixes such as
+    openai-codex/ name the routing layer, not the vendor, so they fold to the
+    family's vendor instead of leaking into the provider dimension (#189).
+    """
+    return modelid.resolve(model)[1]
 
 
 def harness_of(backend: str) -> str:

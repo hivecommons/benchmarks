@@ -47,7 +47,10 @@ class HelpersTest(unittest.TestCase):
         self.assertIsNone(ce.iso(None))
 
     def test_provider_of(self):
-        self.assertEqual(ce.provider_of("openai-codex/gpt-6"), "openai-codex")
+        # provider_of delegates to modelid.resolve (#189): a gateway prefix
+        # (openai-codex/, a CLI/routing layer) folds to the family's vendor,
+        # matching the vendor dim the index derives from the same table.
+        self.assertEqual(ce.provider_of("openai-codex/gpt-6"), "openai")
         self.assertEqual(ce.provider_of("claude-opus-4-6"), "anthropic")
         self.assertEqual(ce.provider_of("GPT-5"), "openai")
         self.assertEqual(ce.provider_of("mystery"), "unknown")
