@@ -10,6 +10,12 @@ ROOT = os.path.dirname(HERE)
 SCHEMA = os.path.join(ROOT, "schema", "result.schema.json")
 SAMPLE = os.path.join(ROOT, "data", "sample", "hivecommons-2026-11-synthetic.json")
 
+sys.path.insert(0, HERE)
+
+from jsonschema import ValidationError  # noqa: E402
+
+import validate  # noqa: E402
+
 
 def run(records, quarantine=False):
     with tempfile.TemporaryDirectory() as d:
@@ -187,6 +193,129 @@ class ValidateTest(unittest.TestCase):
         r = run([rec])
         self.assertEqual(r.returncode, 1)
         self.assertIn("?: <root>:", r.stderr)
+
+    def test_quarantine_lines_do_not_publish_record_values(self):
+        # #221: jsonschema's own messages embed the failing value verbatim
+        # (an un-consented repo name, a bad date, the whole task object).
+        # Those lines reach the public CI log and the alert issue, so they
+        # must describe the failure without echoing the record's content.
+        secret_repo = "secret-org/private-repo-name"
+        bad_date = "not-a-date"
+        rec = self.sample()[0]
+        rec["task"]["repo"] = secret_repo
+        rec["task"]["repo_consent"] = False
+        rec["published_at"] = bad_date
+        r = run([rec], quarantine=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.quarantine), 1)
+        messages = [e["message"] for e in r.quarantine[0]["errors"]]
+        self.assertTrue(messages, r.stderr)
+        for message in messages:
+            self.assertNotIn(secret_repo, message)
+            self.assertNotIn(bad_date, message)
+            self.assertNotIn(rec["task"]["kind"], message)
+        self.assertNotIn(secret_repo, r.stderr)
+        self.assertNotIn(bad_date, r.stderr)
+        # the lines still say what failed and where, for triage
+        self.assertIn("task", r.stderr)
+        self.assertIn("published_at", r.stderr)
+        self.assertIn("date-time", r.stderr)
+
+    def test_unexpected_property_is_not_named(self):
+        # additionalProperties names the offending property in its message;
+        # the property name and its value come from the record, so neither
+        # may appear in the output (#221).
+        rec = self.sample()[0]
+        rec["source"]["oops_a_typo_field"] = "leaked-cluster-label"
+        r = run([rec])
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("oops_a_typo_field", r.stderr)
+        self.assertNotIn("leaked-cluster-label", r.stderr)
+        self.assertIn("source", r.stderr)
+
+    def test_error_messages_name_the_schema_constraint_not_the_value(self):
+        rec = self.sample()[0]
+        rec["schema_version"] = "3"
+        rec["synthetic"] = "yes"
+        rec["outcome"]["review_confidence"] = 5
+        rec["id"] = "short"
+        r = run([rec])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("allowed values", r.stderr)          # enum
+        self.assertIn("type boolean", r.stderr)            # type
+        self.assertIn("bound maximum=1", r.stderr)         # maximum
+        self.assertIn("bound minLength=8", r.stderr)       # minLength
+        for echoed in ("'3'", "'yes'", "5 is"):
+            self.assertNotIn(echoed, r.stderr)
+
+
+class DescribeErrorTest(unittest.TestCase):
+    """Unit tests for validate.describe_error (the value-free rendering)."""
+
+    def error(self, validator, validator_value, instance=None):
+        # the message deliberately embeds the instance, like jsonschema's
+        # own rendering; describe_error must never return it
+        return ValidationError(
+            f"leaky {instance!r}", validator=validator,
+            validator_value=validator_value, instance=instance)
+
+    def test_required_names_only_the_missing_properties(self):
+        err = self.error("required", ["a", "b", "c"], instance={"a": 1, "c": 2})
+        self.assertEqual(validate.describe_error(err), "missing required property: b")
+
+    def test_required_with_a_non_object_instance(self):
+        # nothing is present, so every required property counts as missing
+        err = self.error("required", ["a"], instance="not an object")
+        self.assertEqual(validate.describe_error(err), "missing required property: a")
+
+    def test_composite_keywords_name_the_alternatives(self):
+        expected = {
+            "anyOf": "value is not valid under any of the schema's alternatives",
+            "oneOf": "value is not valid under exactly one of the schema's alternatives",
+            "allOf": "value is not valid under all of the schema's constraints",
+        }
+        for keyword, message in expected.items():
+            with self.subTest(keyword=keyword):
+                self.assertEqual(
+                    validate.describe_error(self.error(keyword, [{"type": "string"}], instance=7)),
+                    message)
+
+    def test_bounds_render_keyword_and_constraint(self):
+        for keyword in ("minimum", "maxLength", "multipleOf", "maxItems"):
+            with self.subTest(keyword=keyword):
+                message = validate.describe_error(self.error(keyword, 3, instance=9))
+                self.assertEqual(message, "value violates the schema bound %s=3" % keyword)
+                self.assertNotIn("9", message)
+
+    def test_scalar_keywords_render_the_schema_side(self):
+        cases = {
+            "pattern": ("^a+$", 'value does not match the schema pattern "^a+$"'),
+            "format": ("date-time", "value is not a valid date-time"),
+            "type": ("string", "value is not of type string"),
+            "enum": (["a", "b"], "value is not one of the schema's allowed values"),
+            "const": (True, "value does not equal the schema's constant"),
+        }
+        for keyword, (constraint, expected) in cases.items():
+            with self.subTest(keyword=keyword):
+                message = validate.describe_error(self.error(keyword, constraint, instance="leak"))
+                self.assertEqual(message, expected)
+
+    def test_type_accepts_a_list_of_types(self):
+        err = self.error("type", ["boolean", "null"], instance="leak")
+        self.assertEqual(validate.describe_error(err), "value is not of type boolean or null")
+
+    def test_not_renders_the_forbidden_shape(self):
+        err = self.error("not", {"required": ["repo"]}, instance={"repo": "leak"})
+        message = validate.describe_error(err)
+        self.assertIn("forbids", message)
+        self.assertIn('"required"', message)
+        self.assertNotIn("leak", message)
+
+    def test_unknown_keyword_falls_back_to_the_keyword(self):
+        err = self.error("dependentSchemas", {}, instance="leak")
+        self.assertEqual(
+            validate.describe_error(err),
+            "value fails the schema's dependentSchemas constraint")
 
 
 if __name__ == "__main__":
