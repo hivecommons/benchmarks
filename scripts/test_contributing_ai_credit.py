@@ -3,7 +3,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-WORKFLOW = os.path.join(".github", "workflows", "ai-credit-check.yml")
+WORKFLOW = (".github", "workflows", "ai-credit-check.yml")
 
 
 def read(*parts):
@@ -20,7 +20,7 @@ class ContributingAiCreditTest(unittest.TestCase):
         self.assertIn("No AI credit lines in commits", text)
         # ...and the caller workflow that runs it, so the rule is findable.
         self.assertIn("ai-credit-check.yml", text)
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, *WORKFLOW)), WORKFLOW)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, *WORKFLOW)), os.path.join(*WORKFLOW))
 
     def test_ai_credit_workflow_still_runs_the_shared_check(self):
         # The doc names the check; the workflow it points at must still call
