@@ -5,16 +5,14 @@ import sys
 import tempfile
 import unittest
 
+from jsonschema import ValidationError
+
+import validate
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SCHEMA = os.path.join(ROOT, "schema", "result.schema.json")
 SAMPLE = os.path.join(ROOT, "data", "sample", "hivecommons-2026-11-synthetic.json")
-
-sys.path.insert(0, HERE)
-
-from jsonschema import ValidationError  # noqa: E402
-
-import validate  # noqa: E402
 
 
 def run(records, quarantine=False):
