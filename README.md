@@ -95,7 +95,7 @@ attempted. The site shows the attributed-vs-imputed share next to every cost fig
   What is and is not planned is in [ROADMAP.md](ROADMAP.md).
 * **Code:** `site/` is vanilla HTML/JS, no build step. `scripts/build-index.sh` always needs `jq` and
   `python3` (it builds the index), plus `jsonschema` for schema validation
-  (`pip install --require-hashes -r requirements-ci.txt`, Python 3.11 or newer).
+  (`pip install --require-hashes -r requirements-ci.txt`, Python 3.12 or newer).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

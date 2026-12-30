@@ -1,6 +1,6 @@
 # Pinned CI Python dependencies (hash-verified). Install with:
 #   pip install --require-hashes -r requirements-ci.txt
-# Needs Python 3.11 or newer (coverage's floor); CI runs it on 3.12.
+# Needs Python 3.12 or newer (rpds-py's floor); CI runs it on 3.12.
 # Direct deps: jsonschema, coverage>=7.10. Dependabot (pip ecosystem) keeps this current.
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 \

@@ -20,7 +20,7 @@
   (`FAIL_ON_QUARANTINE`), so fix them before pushing. Do **not** commit `data/index.json`;
   CI generates it.
 * `scripts/build-index.sh` needs `jq` and `python3`, plus `jsonschema` for validation (`pip install --require-hashes -r requirements-ci.txt`, the pinned file CI uses).
-  The pinned set needs Python 3.11 or newer; CI runs it on 3.12 only, so use 3.12 to match CI.
+  The pinned set needs Python 3.12 or newer (rpds-py's floor; CI runs it on 3.12 only, so use 3.12 to match CI).
 * CI also runs three checks you can run locally before pushing:
   `python3 -m unittest discover -s scripts -p 'test_*.py'` (unit tests for the scripts; in CI the
   same suite runs as `python3 -m coverage run --rcfile=.coveragerc -m unittest discover -s scripts -p 'test_*.py'`
