@@ -161,10 +161,14 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   the hub publisher ships) rather than its own spoke publisher, a failed
   scrape on the operator's machine looks identical to a silent hive. That
   script records a per-namespace outcome, prints a summary, and exits nonzero
-  in four cases: no hive-hosted-* namespace matched at all; a namespace
+  in five cases: no hive-hosted-* namespace matched at all; a namespace
   matched but produced no evidence; `convert-evidence.py` failed for a
-  namespace; or the launch-cost fetch failed for a namespace that scraped
-  ok. In the last case the hive's records were still written, but without
+  namespace; the meta capture failed for a namespace that scraped ok (its
+  records were not written, because without the hive id from
+  `/etc/hive/hive.yaml` the hive would be re-keyed to its namespace and its
+  history would duplicate on the leaderboard); or the launch-cost fetch
+  failed for a namespace that scraped ok. In the last case the hive's records
+  were still written, but without
   attributed cost, so committing them would silently publish fleet-median
   cost imputations — the exit does not mean nothing was scraped. Re-run it
   and read its summary before investigating the hive itself. The data cannot say why a hive

@@ -13,6 +13,13 @@
 # <work>/<ctx>/<ns>/launch-cost) and shown in the summary with the costed
 # record counts; a failed fetch fails the run, because those records would
 # otherwise publish with fleet-median imputed cost and nothing would say so.
+# The meta capture (hive_id, sandbox runtime and hive version from
+# /etc/hive/hive.yaml on the spoke) records an outcome as well (fetched /
+# missing-key / failed in <work>/<ctx>/<ns>/meta), and any outcome but
+# fetched fails the run with the namespace left unconverted: without the
+# hive_id the id falls back to the namespace suffix, which re-keys the hive
+# (a new fleet dir and new record ids, so its history duplicates on the
+# leaderboard) — strictly worse than a missing cost figure (#234).
 # Repo names are kept only for repositories GitHub reports as public; the
 # hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
 # are merged into the hive/month file by stable id (the new copy wins).
@@ -129,7 +136,29 @@ if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is no
     [ "$lc" = fetched ] || rm -f "$dir/launch-cost.json"
   fi
   echo "$lc" > "$dir/launch-cost"
-  timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>/dev/null || true
+  # Meta capture: hive_id (which keys the fleet directory and every record id,
+  # see convert-evidence.py), the sandbox runtime and the hive version, read
+  # from /etc/hive/hive.yaml on the spoke. Outcome in $dir/meta: fetched /
+  # missing-key (exec ok but no hive_id: line — a config-format change, so the
+  # id would fall back to the namespace suffix and silently re-key the hive:
+  # new fleet dir, new record ids, a duplicate hive on the leaderboard) /
+  # failed (exec or timeout). Not best-effort: any outcome but fetched fails
+  # the run and the namespace is left unconverted (#234). The runtime and
+  # version fallbacks stay, but they only fire with a fetched hive_id, and
+  # agent_sandbox is optional in hive.yaml (runtime=none is a real state).
+  rm -f "$dir/meta.txt" "$dir/meta.err"
+  meta=failed
+  if timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>"$dir/meta.err"; then
+    if [ -n "$(awk '/^hive_id:/{print $2}' "$dir/meta.txt" | head -1)" ]; then
+      meta=fetched
+    else
+      meta=missing-key
+      echo "WARN $ctx/$ns: no hive_id: line from /etc/hive/hive.yaml on pod $pod; the hive id would fall back to the namespace suffix and re-key this hive (new fleet dir, new record ids)" >&2
+    fi
+  else
+    echo "WARN $ctx/$ns: meta capture failed on pod $pod (kubectl exec); the hive id would fall back to the namespace suffix and re-key this hive (new fleet dir, new record ids)$(reason "$dir/meta.err")" >&2
+  fi
+  echo "$meta" > "$dir/meta"
   kubectl --context "$ctx" -n "$ns" --request-timeout="${API_TIMEOUT}s" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
   echo "$ctx" > "$dir/ctx.txt"
   echo "$status" > "$dir/status"
@@ -181,6 +210,14 @@ echo "public repos: $(wc -l < "$WORK/public-repos.txt") of $(wc -l < "$WORK/repo
 while read -r ctx ns; do
   dir="$WORK/$ctx/$ns"
   [ "$(cat "$dir/status" 2>/dev/null || echo unknown)" = ok ] || continue
+  # never convert a namespace whose meta capture came back without the hive
+  # id: the namespace-suffix fallback would re-key the hive (a new fleet dir
+  # and new record ids), so it is left for a re-run instead (#234). Stale
+  # record counts from an earlier run must not survive the skip.
+  if [ "$(cat "$dir/meta" 2>/dev/null || echo unknown)" != fetched ]; then
+    rm -f "$dir/records" "$dir/costed"
+    continue
+  fi
   [ -d "$dir/tree/evidence" ] || continue
   [ "$(find "$dir/tree/evidence" -name '*.json' | head -1)" ] || continue
   hid=$(awk '/^hive_id:/{print $2}' "$dir/meta.txt" 2>/dev/null | head -1); [ -z "$hid" ] && hid=${ns#hive-hosted-}
@@ -207,6 +244,7 @@ done < "$WORK/namespaces.txt"
 ok_count=0
 failed=""
 lc_failed=""
+meta_failed=""
 while read -r ctx ns; do
   dir="$WORK/$ctx/$ns"
   status=$(cat "$dir/status" 2>/dev/null || echo unknown)
@@ -214,7 +252,9 @@ while read -r ctx ns; do
     ok_count=$((ok_count+1))
     lc=$(cat "$dir/launch-cost" 2>/dev/null || echo unknown)
     [ "$lc" = fetched ] || [ "$lc" = missing ] || lc_failed="$lc_failed $ns($lc)"
-    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0)" >&2
+    m=$(cat "$dir/meta" 2>/dev/null || echo unknown)
+    [ "$m" = fetched ] || meta_failed="$meta_failed $ns($m)"
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), meta=$m" >&2
   else
     failed="$failed $ns($status)"
     echo "  $ns ($ctx): $status" >&2
@@ -223,6 +263,10 @@ done < "$WORK/namespaces.txt"
 echo "summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok" >&2
 if [ -n "$failed" ]; then
   echo "ERROR: scrape incomplete, no evidence from:$failed; fix the namespaces above (see the WARN lines) and re-run before committing - until then the nightly per-hive freshness check (14 days by default) is the only signal that these hives are missing" >&2
+  exit 1
+fi
+if [ -n "$meta_failed" ]; then
+  echo "ERROR: meta capture failed for:$meta_failed; their records were not written - without the hive_id from /etc/hive/hive.yaml the hive would be re-keyed to the namespace suffix (a new fleet dir and new record ids, so its history would duplicate on the leaderboard) - fix the namespaces above (see the WARN lines) and re-run before committing" >&2
   exit 1
 fi
 if [ -n "$lc_failed" ]; then

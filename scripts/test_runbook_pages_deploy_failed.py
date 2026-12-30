@@ -295,10 +295,10 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
     def test_backfill_exit_conditions_are_pinned_to_the_script(self):
         # #216: the Detect paragraph tells on-call what a nonzero exit from
         # the manual backfill means before they investigate the hive itself.
-        # The script exits 1 in four cases; the runbook must name each one,
+        # The script exits 1 in five cases; the runbook must name each one,
         # so a new exit (the #179 launch-cost failure was the first to be
-        # left off the list) cannot silently strand the operator on a
-        # two-condition contract.
+        # left off the list; the #234 meta capture failure was the second)
+        # cannot silently strand the operator on a two-condition contract.
         script = read(os.path.join(REPO, "scripts", "backfill-from-cluster.sh"))
         seg = self.detect.split("manual backfill", 1)[1].split("The data cannot say", 1)[0]
         flat = " ".join(seg.split())
@@ -311,16 +311,20 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
              "a namespace matched but produced no evidence"),
             ("ERROR $ctx/$ns: convert-evidence.py failed",
              "`convert-evidence.py` failed for a namespace"),
+            ("ERROR: meta capture failed for:",
+             "the meta capture failed for a namespace that scraped ok"),
             ("ERROR: launch-cost fetch failed for:",
              "the launch-cost fetch failed for a namespace that scraped ok"),
         ):
             self.assertIn(err, script, err)
             self.assertIn(claim, flat, claim)
-        # Every exit-1 site is named above: a fifth exit fails here until
+        # Every exit-1 site is named above: a sixth exit fails here until
         # the runbook lists it.
-        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 4)
-        # The launch-cost exit is the one case where the records exist: the
+        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 5)
+        # The meta exit writes nothing for the hive (it would be re-keyed);
+        # the launch-cost exit is the one case where the records exist: the
         # paragraph must say so, or on-call re-scrapes a healthy hive.
+        self.assertIn("records were not written", flat)
         self.assertIn("records were still written, but without attributed cost", flat)
         self.assertIn("fleet-median", flat)
 

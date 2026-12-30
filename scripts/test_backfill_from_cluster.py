@@ -103,6 +103,11 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
     elif "hive.yaml" in cmd:  # meta capture
         if os.environ.get("MOCK_META_HANG"):
             time.sleep(60)   # a wedged pod: blocks well past any test bound
+        if os.environ.get("MOCK_META_FAIL"):
+            sys.exit("mock kubectl: meta exec refused")
+        if os.environ.get("MOCK_META_NO_KEYS"):
+            # exec ok, but a config-format change left grep nothing to match
+            sys.exit(0)
         print("hive_id: mock-hive")
         print("agent_sandbox:")
         print("  runtime: podman")
@@ -173,6 +178,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         p = self.run_sh()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("hive-hosted-alpha (mock-ctx): ok, records=1", p.stderr)
+        self.assertIn("meta=fetched", p.stderr)
         self.assertIn("summary: 1 of 1 namespaces scraped ok", p.stderr)
         self.assertEqual(self.status_of(), "ok")
         self.assertEqual(len(self.records()), 1)
@@ -327,16 +333,56 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "launch-cost.json")))
 
-    def test_hung_meta_capture_is_bounded_and_does_not_fail_the_scrape(self):
-        # meta capture is best-effort: a wedged meta exec is bounded, leaves
-        # meta.txt empty (the hive id falls back to the namespace) and the
-        # namespace still scrapes ok and converts its records
+    def test_hung_meta_capture_is_bounded_and_fails_the_run(self):
+        # a wedged meta exec is bounded (killed, not waited out) and, like any
+        # other meta failure, fails the run: the hive id must not silently
+        # fall back to the namespace suffix and re-key the hive (#234)
         p = self.run_sh(MOCK_META_HANG="1", BACKFILL_FETCH_TIMEOUT="1")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.status_of(), "ok")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.status_of(), "ok")      # the scrape itself was fine
+        self.assertEqual(self.meta_of(), "failed")
         meta = os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "meta.txt")
         self.assertEqual(os.path.getsize(meta), 0)   # killed, not waited out
-        self.assertTrue(self.fleet_files())
+        self.assertIn("timed out after 1s", p.stderr)
+        self.assertIn("ERROR: meta capture failed for: hive-hosted-alpha(failed)", p.stderr)
+        self.assertEqual(self.fleet_files(), [])     # nothing published
+
+    def meta_of(self, ns="hive-hosted-alpha"):
+        with open(os.path.join(self.work, "mock-ctx", ns, "meta")) as f:
+            return f.read().strip()
+
+    def test_failed_meta_capture_warns_and_fails_the_run(self):
+        p = self.run_sh(MOCK_META_FAIL="1")
+        self.assertNotEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.meta_of(), "failed")
+        self.assertIn("WARN mock-ctx/hive-hosted-alpha", p.stderr)
+        self.assertIn("meta capture failed", p.stderr)
+        self.assertIn("mock kubectl: meta exec refused", p.stderr)
+        self.assertIn("meta=failed", p.stderr)
+        self.assertIn("ERROR: meta capture failed for: hive-hosted-alpha(failed)", p.stderr)
+        self.assertNotIn("done; run", p.stderr)
+        # nothing was written, so nothing can land under the fallback hash
+        # derived from the namespace suffix
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_meta_capture_without_hive_id_is_missing_key_and_fails_the_run(self):
+        # the exec succeeds but grep matches nothing (config-format change):
+        # the outcome is missing-key, not failed, and the run still fails
+        p = self.run_sh(MOCK_META_NO_KEYS="1")
+        self.assertNotEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.meta_of(), "missing-key")
+        self.assertIn("no hive_id: line", p.stderr)
+        self.assertIn("meta=missing-key", p.stderr)
+        self.assertIn("ERROR: meta capture failed for: hive-hosted-alpha(missing-key)", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_stale_meta_records_from_earlier_run_are_not_summarized(self):
+        self.assertEqual(self.run_sh().returncode, 0)   # writes records=1
+        p = self.run_sh(MOCK_META_FAIL="1")            # same --work dir
+        self.assertNotEqual(p.returncode, 0)
+        # the skipped namespace reports zero records, not the earlier run's
+        self.assertIn("records=0", p.stderr)
+        self.assertIn("meta=failed", p.stderr)
 
     def test_scrape_without_evidence_bundles_fails_the_run(self):
         p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")
