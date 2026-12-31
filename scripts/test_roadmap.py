@@ -34,6 +34,24 @@ class RoadmapTest(unittest.TestCase):
         self.assertIn("cost.basis = reported", text)
         self.assertIn("fleet_model_median", text)
 
+    def test_roadmap_records_producer_path_decision(self):
+        # #259: pursue-or-wait is decided, not open, and the decision names an
+        # owner, a standing agenda item and an event-relative review trigger,
+        # so it cannot silently rot back to "documented but passive".
+        text = read("ROADMAP.md")
+        self.assertIn("Decision (#259", text)
+        self.assertIn("pursue", text)
+        self.assertIn("Owner: @clubanderson", text)
+        self.assertIn("docs.hivecommons.dev/docs/community/meetings", text)
+        self.assertIn("fall back to the passive path", text)
+
+    def test_roadmap_ties_reported_cost_to_onboarding(self):
+        # The reported-cost end state arrives only through a second producer;
+        # the Cost section must keep pointing at the onboarding item for it.
+        text = read("ROADMAP.md")
+        self.assertIn("only door", text)
+        self.assertIn("onboarding item above is how that publisher is sought", text)
+
     def test_roadmap_rules_things_out(self):
         # The "Not planned" section is what gives a metric proposal a quick answer.
         self.assertIn("## Not planned", read("ROADMAP.md"))

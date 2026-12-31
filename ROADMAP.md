@@ -20,10 +20,18 @@ The pricing-drift alert runbook link (#198) landed in #203.
 
 ### A non-Hive producer path
 
-The only publishers today are Hive spokes, while the README invites Project
-Bluefin and one-off contributors without saying what they must implement. The
-path is the one the sample records already use, and needs no new code in this
-repository:
+The only publishers so far are Hive spokes — at the time of decision, every
+one of the 39,316 fleet records had `source.exporter = hive` (29 anonymous
+hashes) and not one carried a billed cost figure — while the README invites
+Project Bluefin and one-off contributors without saying what they must
+implement.
+
+Decision (#259, 2026-12-31): **pursue** — actively onboard one Project
+Bluefin producer rather than wait for one to ask. The path below needs no new
+code in this repository, a second producer is also the only door through
+which `cost.basis = reported` (see Cost) can arrive, and the README's
+co-maintainer invitation to Project Bluefin is only real if a Bluefin
+producer participates. The path is the one the sample records already use:
 
 1. Emit records conforming to
    [`schema/result.schema.json`](schema/result.schema.json). The minimum record
@@ -47,12 +55,32 @@ consensus and must keep `scripts/build-index.sh` passing on existing data, and
 old versions stay accepted (version `1` records still validate today). Build
 your exporter against that.
 
+Onboarding is owned and reviewable, not passive:
+
+- **Owner: @clubanderson** (sole maintainer per GOVERNANCE.md; take it over
+  in a PR if you are the producer being onboarded).
+- **Standing agenda item:** onboarding a Project Bluefin producer is raised at
+  each biweekly [Hive Commons community
+  meeting](https://docs.hivecommons.dev/docs/community/meetings) until a
+  second producer lands. The item closes when one real Bluefin record — not a
+  `data/sample/` synthetic — passes the path above end-to-end. The documented
+  minimum record was re-verified against `scripts/validate.py` (fail-closed)
+  with a producer-minted salted `source.hive_id`, a producer version in
+  `source.hive_version` and a named `source.exporter`; what remains is
+  Bluefin's own data.
+- **Review trigger:** this page sets no dates, so the review is
+  event-relative — if two consecutive biweekly community meetings pass with
+  no Bluefin producer engaged, fall back to the passive path: keep the door
+  open, record that the site is Hive-only for now, and revisit when a
+  publisher asks.
+
 ### Cost: `reported` stays, estimates stay labelled
 
 `cost.basis = reported` (a billed figure the harness or gateway returned,
 e.g. OpenRouter or LiteLLM) is already in the schema and is the intended end
 state for cost per record; nothing on the hive side will synthesise one. It
-arrives when a publisher whose gateway returns billed figures exports records.
+arrives when a publisher whose gateway returns billed figures exports records
+— the onboarding item above is how that publisher is sought, not waited for.
 Until then every dollar on the site is a list-price estimate, each cost figure
 keeps its attributed-vs-imputed coverage share, and the `fleet_model_median`
 imputation covers unattributed PRs. The cost leaderboard becomes bill-based
