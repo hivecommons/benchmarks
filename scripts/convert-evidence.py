@@ -6,6 +6,16 @@ usage: convert-evidence.py --evidence DIR --hive-id ID [--hive-version V]
                            [--public-repos FILE] [--out DIR] [--since YYYY-MM-DD]
                            [--sandbox-runtime none] [--exporter NAME]
                            [--launch-cost /data/launch-cost.json]
+                           [--verify-key FILE]
+
+Seal (#254): every bundle that carries a `hash` is checked against its own
+content first (scripts/evidencesig.py); a mismatch drops the bundle like
+invalid JSON (counted in bundles_bad, named on stderr), so an edited bundle
+never becomes a record. With --verify-key (the hive's Ed25519 public key,
+hex or base64), a bundle must also be signed under that key, or it is
+dropped. Without it, signatures are not checked: a matching hash shows the
+file is intact, not who wrote it. The summary counts the outcome as
+seal=<unsealed>/<hashed>/<verified>.
 
 Cost: with --launch-cost, each record gets cost.basis=tokens_x_pricing from
 hive's launch attribution (author: kicks naming the issues the PR closed or
@@ -36,6 +46,7 @@ import argparse
 import collections
 import costlib
 import datetime as dt
+import evidencesig
 import glob
 import hashlib
 import json
@@ -107,9 +118,14 @@ MAX_BAD_LINES = 500  # bound stderr noise; bundles_bad=N in the summary line sta
 MAX_NO_MODEL_LINES = 500  # same bound for model-less skips; skipped_no_model=A+R stays exact
 
 
-def load_bundles(root):
+def load_bundles(root, public_key=None, seal=None):
+    """Bundles grouped by (repo, number), and the count dropped. seal, when
+    given, is a Counter that gets one count per kept bundle's seal status
+    (evidencesig.check)."""
     groups = collections.defaultdict(list)
     bad = 0
+    if seal is None:
+        seal = collections.Counter()
 
     def drop(path, why):
         nonlocal bad
@@ -119,14 +135,20 @@ def load_bundles(root):
 
     for path in glob.iglob(os.path.join(root, "*", "*", "*", "*.json")):
         try:
-            with open(path) as f:
-                b = json.load(f)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            b = json.loads(text)
         except (OSError, ValueError):
             drop(path, "invalid JSON")
             continue
-        if not b.get("repo") or not b.get("number"):
+        if not isinstance(b, dict) or not b.get("repo") or not b.get("number"):
             drop(path, "missing repo or number")
             continue
+        status, why = evidencesig.check(text, b, public_key)
+        if status == "bad":
+            drop(path, why)
+            continue
+        seal[status] += 1
         groups[(b["repo"], int(b["number"]))].append(b)
     return groups, bad
 
@@ -241,7 +263,15 @@ def convert(args):
     now_iso = iso(now)
     since = parse_time(args.since + "T00:00:00Z") if args.since else None
 
-    groups, bad = load_bundles(args.evidence)
+    public_key = None
+    if args.verify_key:
+        try:
+            public_key = evidencesig.load_public_key(args.verify_key)
+        except (OSError, ValueError) as e:
+            print(f"ERROR {args.hive_id}: --verify-key: {e}", file=sys.stderr)
+            return 1
+    seal = collections.Counter()
+    groups, bad = load_bundles(args.evidence, public_key, seal)
     by_month = collections.defaultdict(list)
     stats = collections.Counter()
     no_model_lines = 0
@@ -347,7 +377,7 @@ def convert(args):
                 os.remove(tmp)
             raise
         written += len(recs)
-    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} skipped_no_model={stats['skipped_no_model_author']}+{stats['skipped_no_model_reviewer']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} written={written} months={len(by_month)}", file=sys.stderr)
+    print(f"{args.hive_id}: hash={hive['hash']} prs={len(groups)} bundles_bad={bad} author={stats['author']} reviewer={stats['reviewer']} skipped_old={stats['skipped_old']} skipped_no_model={stats['skipped_no_model_author']}+{stats['skipped_no_model_reviewer']} costed={stats['author_costed']}+{stats['reviewer_costed']} launch_cost={lc_state} seal={seal['unsealed']}/{seal['hashed']}/{seal['verified']} written={written} months={len(by_month)}", file=sys.stderr)
     return 0
 
 
@@ -363,6 +393,7 @@ def main():
     p.add_argument("--sandbox-runtime", default="none")
     p.add_argument("--exporter", default="backfill-from-cluster")
     p.add_argument("--launch-cost", help="spoke /data/launch-cost.json for per-PR cost attribution")
+    p.add_argument("--verify-key", help="the hive's Ed25519 public key (hex or base64); drop bundles not signed under it")
     return convert(p.parse_args())
 
 

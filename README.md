@@ -12,7 +12,7 @@ hives.
 
 Hive and Bluefin's "clanker" agents already run thousands of real pull requests a month across
 several harnesses (Claude Code, Codex, Copilot CLI, Gemini, …), models and sandbox runtimes
-(Podman, Kubernetes Jobs, OpenShell). Each hive keeps signed per-PR evidence, token/cost
+(Podman, Kubernetes Jobs, OpenShell). Each hive keeps sealed (hashed, optionally signed) per-PR evidence, token/cost
 estimates and review verdicts — but every hive keeps them to itself, and the one published
 benchmark (hive's monthly *mediated vs unmediated* report) does not split results by model,
 harness or runtime.

@@ -102,3 +102,9 @@ Cross-model differences are observational, not experimental.
   ACMM level before comparing.
 * Costs are list-price estimates (see README); `wall_clock_s` is PR open to merge, not agent runtime.
 * Small groups are noisy even above the minimum n; read the interval.
+* **Provenance is checked only as far as the seal hash.** `scripts/convert-evidence.py` drops a
+  bundle whose content does not match its `hash` (#254), which catches an accidental or careless
+  edit. Anyone who edits a bundle can recompute the hash, though, so a matching hash does not
+  prove which hive wrote it. The converter can verify a bundle's Ed25519 signature
+  (`--verify-key`), but no hive public keys are published here yet, so published records are not
+  signature-checked.

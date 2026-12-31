@@ -136,7 +136,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "scripts"))
         os.makedirs(os.path.join(self.root, "data"))
         for name in ("backfill-from-cluster.sh", "convert-evidence.py",
-                     "costlib.py", "modelid.py"):
+                     "costlib.py", "evidencesig.py", "modelid.py"):
             shutil.copy(os.path.join(HERE, name), os.path.join(self.root, "scripts", name))
         self.bin = os.path.join(self.root, "mockbin")
         os.makedirs(self.bin)

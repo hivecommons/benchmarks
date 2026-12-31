@@ -109,6 +109,85 @@ class LoadBundlesTest(unittest.TestCase):
             self.assertEqual(len(groups[("acme/widgets", 7)]), 2)
 
 
+class SealTest(unittest.TestCase):
+    """Bundles are checked against their seal before conversion (#254)."""
+    TESTDATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata")
+    TEST_PUB = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+
+    def golden(self, name):
+        with open(os.path.join(self.TESTDATA, f"evidence-sealed-{name}.json"), encoding="utf-8") as f:
+            return f.read()
+
+    def convert(self, files, key=None):
+        """Run convert over raw bundle texts {name: text} for PR o/r#7."""
+        with tempfile.TemporaryDirectory() as d:
+            ev, out = os.path.join(d, "ev"), os.path.join(d, "out")
+            p = os.path.join(ev, "o", "r", "7")
+            os.makedirs(p)
+            for name, text in files.items():
+                with open(os.path.join(p, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            verify_key = None
+            if key is not None:
+                verify_key = os.path.join(d, "pub")
+                with open(verify_key, "w") as f:
+                    f.write(key)
+            args = types.SimpleNamespace(evidence=ev, hive_id="hive-1", hive_version=None, cluster=None,
+                                         public_repos=None, out=out, since=None, sandbox_runtime="none",
+                                         exporter="t", launch_cost=None, verify_key=verify_key)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = ce.convert(args)
+            recs = []
+            for name in sorted(os.listdir(out)) if os.path.isdir(out) else []:
+                with open(os.path.join(out, name)) as f:
+                    recs += json.load(f)
+            return rc, recs, err.getvalue()
+
+    def test_intact_bundles_convert_and_are_counted(self):
+        rc, recs, err = self.convert({"a.json": self.golden("signed"), "b.json": json.dumps(bundle(repo="o/r"))})
+        self.assertEqual(rc, 0)
+        self.assertEqual({r["agent"]["role"] for r in recs}, {"author", "reviewer"})
+        self.assertIn("bundles_bad=0 ", err)
+        self.assertIn(" seal=1/1/0 ", err)
+
+    def test_edited_bundle_is_dropped_not_published(self):
+        tampered = self.golden("signed").replace('"model": "claude-opus-4-6"', '"model": "claude-fake-9"')
+        rc, recs, err = self.convert({"a.json": tampered})
+        self.assertEqual(rc, 0)
+        self.assertEqual(recs, [])
+        self.assertIn("a.json: hash mismatch: bundle content changed after sealing", err)
+        self.assertIn("bundles_bad=1 ", err)
+
+    def test_verify_key_keeps_only_bundles_signed_under_it(self):
+        rc, recs, err = self.convert({"a.json": self.golden("signed"), "b.json": self.golden("unsigned"),
+                                      "c.json": json.dumps(bundle(repo="o/r"))}, key=self.TEST_PUB)
+        self.assertEqual(rc, 0)
+        self.assertTrue(recs)
+        self.assertIn("b.json: not signed, but a verify key was given", err)
+        self.assertIn("c.json: not sealed, but a verify key was given", err)
+        self.assertIn("bundles_bad=2 ", err)
+        self.assertIn(" seal=0/0/1 ", err)
+
+    def test_wrong_verify_key_drops_everything(self):
+        other = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        rc, recs, err = self.convert({"a.json": self.golden("signed")}, key=other)
+        self.assertEqual(rc, 0)
+        self.assertEqual(recs, [])
+        self.assertIn("a.json: signature does not verify under the given key", err)
+
+    def test_unreadable_verify_key_fails_the_run(self):
+        rc, recs, err = self.convert({"a.json": self.golden("signed")}, key="nope")
+        self.assertEqual(rc, 1)
+        self.assertEqual(recs, [])
+        self.assertIn("ERROR hive-1: --verify-key:", err)
+
+    def test_non_object_bundle_is_dropped(self):
+        rc, recs, err = self.convert({"a.json": "[1, 2]"})
+        self.assertEqual(recs, [])
+        self.assertIn("a.json: missing repo or number", err)
+
+
 HIVE = {"hash": "h", "version": "1", "exporter": "t", "cluster": None}
 
 
@@ -206,7 +285,7 @@ class ConvertTest(unittest.TestCase):
                     json.dump(b, f)
             args = types.SimpleNamespace(evidence=ev, hive_id="hive-1", hive_version=None, cluster=None,
                                          public_repos=None, out=out, since=None, sandbox_runtime="none",
-                                         exporter="t", launch_cost=None)
+                                         exporter="t", launch_cost=None, verify_key=None)
             for k, v in over.items():
                 setattr(args, k, v)
             rc = ce.convert(args)
@@ -332,7 +411,7 @@ class ConvertTest(unittest.TestCase):
             def run(since):
                 ce.convert(types.SimpleNamespace(
                     evidence=ev, hive_id="hive-1", hive_version=None, cluster=None, public_repos=None,
-                    out=out, since=since, sandbox_runtime="none", exporter="t", launch_cost=None))
+                    out=out, since=since, sandbox_runtime="none", exporter="t", launch_cost=None, verify_key=None))
                 with open(os.path.join(out, "2026-01.json")) as f:
                     return {r["id"]: r for r in json.load(f)}
 
@@ -355,7 +434,7 @@ class ConvertTest(unittest.TestCase):
             json.dump(b, f)
         args = types.SimpleNamespace(
             evidence=ev, hive_id="hive-1", hive_version=None, cluster=None, public_repos=None,
-            out=out, since=None, sandbox_runtime="none", exporter="t", launch_cost=None)
+            out=out, since=None, sandbox_runtime="none", exporter="t", launch_cost=None, verify_key=None)
         return args, os.path.join(out, "2026-01.json")
 
     def test_corrupt_month_file_fails_naming_the_file_and_is_left_untouched(self):

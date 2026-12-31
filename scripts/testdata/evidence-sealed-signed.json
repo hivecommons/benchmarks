@@ -1,0 +1,46 @@
+{
+  "schema_version": "v1",
+  "id": "",
+  "repo": "o/r",
+  "number": 7,
+  "author": {
+    "login": "x\u003cy\u003e\u0026z",
+    "kind": "agent",
+    "agent": "scanner",
+    "backend": "claude",
+    "model": "claude-opus-4-6"
+  },
+  "base_sha": "",
+  "head_sha": "abc",
+  "policy": {
+    "acmm_level": 0,
+    "require_approval": false
+  },
+  "verdicts": [
+    {
+      "perspective": "p",
+      "model": "m\u2028é😀",
+      "backend": "claude",
+      "verdict": "approve",
+      "confidence": 1,
+      "confidence_raw": 0.3,
+      "recorded_at": "2026-12-01T10:00:00.123Z"
+    },
+    {
+      "perspective": "q\t\"\\\u0001\b\f",
+      "model": "m",
+      "backend": "",
+      "verdict": "comment",
+      "confidence": 1e-7,
+      "recorded_at": "2026-12-01T10:00:00.123Z"
+    }
+  ],
+  "ci": {
+    "captured_at": "0001-01-01T00:00:00Z"
+  },
+  "created_at": "2026-12-01T10:00:00.123Z",
+  "updated_at": "2026-12-01T10:00:00.123Z",
+  "signed": true,
+  "hash": "77777cd50cfd05396900fe71016cdbde1005b57893ac733b051d32a93e8e71b1",
+  "signature": "RKPOONOuD4Y5PA4RGW9BnVTZo6TmR8sH9Jsk75952gpSlmZv6B+atsoXkKZxYSWouZL0Gx1qnDYa+LUKGiRaBA=="
+}
