@@ -396,6 +396,29 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("env-overridable for a slow link", flat)
         self.assertIn("through the `exec-failed` outcome", flat)
 
+    def test_backfill_cluster_label_rule_is_pinned_to_the_script(self):
+        # #263: the kube context -> source.cluster rule lived only in
+        # backfill-from-cluster.sh, and --cluster was documented nowhere,
+        # so a hand-run conversion silently dropped the label.
+        script = read(os.path.join(REPO, "scripts", "backfill-from-cluster.sh"))
+        conv = read(os.path.join(REPO, "scripts", "convert-evidence.py"))
+        self.assertIn(
+            'case "$(cat "$dir/ctx.txt")" in *lke*) cluster=lke;; *oke*) cluster=oke;; *) cluster=$(cat "$dir/ctx.txt");; esac',
+            script)
+        self.assertIn('--cluster "$cluster"', script)
+        self.assertIn("[--cluster LABEL]", conv)
+        self.assertRegex(conv, r'add_argument\("--cluster", default=None, help=')
+        seg = self.detect.split("manual backfill", 1)[1].split("The data cannot say", 1)[0]
+        flat = " ".join(seg.split())
+        for claim in (
+            "passes to `convert-evidence.py` as `--cluster`",
+            "`lke` when the context name contains `lke`",
+            "`oke` when it contains `oke`",
+            "otherwise the raw context name",
+            "without `--cluster` writes records with no `source.cluster`",
+        ):
+            self.assertIn(claim, flat, claim)
+
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):

@@ -190,7 +190,13 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   key, see `keys/README.md`, and re-run). In the launch-cost case the hive's
   records were still written, but without
   attributed cost, so committing them would silently publish fleet-median
-  cost imputations — the exit does not mean nothing was scraped. That
+  cost imputations — the exit does not mean nothing was scraped. Each
+  record's `source.cluster` comes from the kube context, which the script
+  passes to `convert-evidence.py` as `--cluster`: `lke` when the context
+  name contains `lke`, `oke` when it contains `oke`, otherwise the raw
+  context name. A hand-run `convert-evidence.py` without `--cluster`
+  writes records with no `source.cluster`, so pass the same label when re-converting
+  a saved evidence tree. That
   contract holds only where the script's kubectl calls are bounded (#233):
   the API calls carry `--request-timeout` and the execs run under
   `timeout(1)`, so a pod that is Running but wedged fails its namespace

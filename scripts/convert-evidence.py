@@ -3,7 +3,8 @@
 benchmark records (schema/result.schema.json).
 
 usage: convert-evidence.py --evidence DIR --hive-id ID [--hive-version V]
-                           [--public-repos FILE] [--out DIR] [--since YYYY-MM-DD]
+                           [--cluster LABEL] [--public-repos FILE] [--out DIR]
+                           [--since YYYY-MM-DD]
                            [--sandbox-runtime none] [--exporter NAME]
                            [--launch-cost /data/launch-cost.json]
                            [--verify-key FILE]
@@ -16,6 +17,14 @@ hex or base64), a bundle must also be signed under that key, or it is
 dropped. Without it, signatures are not checked: a matching hash shows the
 file is intact, not who wrote it. The summary counts the outcome as
 seal=<unsealed>/<hashed>/<verified>.
+
+Cluster: --cluster sets every record's source.cluster, the free-form
+cluster / environment label of the schema (e.g. kind, openshift,
+bare-metal). Without it records carry no source.cluster.
+scripts/backfill-from-cluster.sh always passes it, derived from the kube context name: lke when the name
+contains "lke", oke when it contains "oke", otherwise the context name
+itself. Pass the same label when re-converting a saved evidence tree by
+hand, or the hive's records carry inconsistent labels.
 
 Cost: with --launch-cost, each record gets cost.basis=tokens_x_pricing from
 hive's launch attribution (author: kicks naming the issues the PR closed or
@@ -386,7 +395,7 @@ def main():
     p.add_argument("--evidence", required=True, help="evidence root (contains <owner>/<repo>/<n>/<sha>.json)")
     p.add_argument("--hive-id", required=True)
     p.add_argument("--hive-version", default="unknown")
-    p.add_argument("--cluster", default=None)
+    p.add_argument("--cluster", default=None, help="source.cluster label: free-form cluster / environment (e.g. kind, openshift, bare-metal); backfill-from-cluster.sh derives it from the kube context")
     p.add_argument("--public-repos", help="file of owner/name repos allowed to be named")
     p.add_argument("--out", required=True, help="output dir; one <YYYY-MM>.json per month")
     p.add_argument("--since", help="skip PRs whose latest bundle is older than YYYY-MM-DD")
