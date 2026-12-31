@@ -360,6 +360,42 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("records were still written, but without attributed cost", flat)
         self.assertIn("fleet-median", flat)
 
+    def test_backfill_timeout_bounds_are_pinned_to_the_script(self):
+        # #257: #236 bounded every kubectl call, but the Detect paragraph
+        # stated the per-namespace outcome contract without the bound it
+        # rests on. The macOS exception (stock macOS has no timeout(1), so
+        # the execs run unbounded and a wedged pod can still hang the run
+        # with no outcome recorded) and the three env-overridable bounds
+        # must stay next to that contract, or an operator on macOS or a
+        # slow link follows the re-run advice into the very hang #233
+        # filed and the bounds exist to prevent.
+        script = read(os.path.join(REPO, "scripts", "backfill-from-cluster.sh"))
+        seg = self.detect.split("manual backfill", 1)[1].split("The data cannot say", 1)[0]
+        flat = " ".join(seg.split())
+        # The script really bounds every call, warns when it cannot, and
+        # reads each bound from its env var with the documented default.
+        self.assertIn("--request-timeout", script)
+        self.assertIn("TIMEOUT_BIN=$(command -v timeout || true)", script)
+        self.assertIn("WARN: timeout(1) not found; kubectl execs run unbounded", script)
+        for var, default, claim in (
+            ("BACKFILL_API_TIMEOUT", "30", "30s for the API calls"),
+            ("BACKFILL_EXEC_TIMEOUT", "300", "300s for the evidence tar"),
+            ("BACKFILL_FETCH_TIMEOUT", "60", "60s for the launch-cost and meta execs"),
+        ):
+            self.assertIn("${%s:-%s}" % (var, default), script, var)
+            self.assertIn("`%s`" % var, flat, var)
+            self.assertIn(claim, flat, var)
+        # The paragraph states the prerequisite, the macOS exception with
+        # the WARN an operator actually sees, how to restore the bounds,
+        # and where a fired bound lands in the summary.
+        self.assertIn("the execs run under `timeout(1)`", flat)
+        self.assertIn("Stock macOS has no `timeout(1)`", flat)
+        self.assertIn("no outcome recorded", flat)
+        self.assertIn("`WARN: timeout(1) not found; kubectl execs run unbounded`", flat)
+        self.assertIn("install a `timeout(1)`", flat)
+        self.assertIn("env-overridable for a slow link", flat)
+        self.assertIn("through the `exec-failed` outcome", flat)
+
     def test_runbooks_readme_names_every_alert_issue(self):
         readme = read(RUNBOOKS_README)
         for title in alert_titles(self.pages_lines) | alert_titles(self.live_lines):

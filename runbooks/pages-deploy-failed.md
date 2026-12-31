@@ -190,7 +190,24 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   key, see `keys/README.md`, and re-run). In the launch-cost case the hive's
   records were still written, but without
   attributed cost, so committing them would silently publish fleet-median
-  cost imputations — the exit does not mean nothing was scraped. Re-run it
+  cost imputations — the exit does not mean nothing was scraped. That
+  contract holds only where the script's kubectl calls are bounded (#233):
+  the API calls carry `--request-timeout` and the execs run under
+  `timeout(1)`, so a pod that is Running but wedged fails its namespace
+  instead of hanging the run. Stock macOS has no `timeout(1)`, so there the
+  execs run unbounded and a wedged pod can still hang the whole run with
+  no outcome recorded — the only signals are the script's startup WARN
+  (`WARN: timeout(1) not found; kubectl execs run unbounded`) and its
+  prerequisite comment; install a `timeout(1)` (e.g. coreutils) or run the
+  script from Linux to restore the bounds. They are 30s for the API calls,
+  300s for the evidence tar and 60s for the launch-cost and meta execs,
+  and each is env-overridable for a slow link: `BACKFILL_API_TIMEOUT`,
+  `BACKFILL_EXEC_TIMEOUT` and `BACKFILL_FETCH_TIMEOUT`. A call that
+  exceeds its bound fails like any other — the evidence tar through the
+  `exec-failed` outcome, the launch-cost and meta captures through their
+  own `failed` outcomes — so on a slow link a namespace the bounds failed
+  reads in the summary like a broken pod: raise that bound for the run
+  before blaming the hive. Re-run it
   and read its summary before investigating the hive itself. The data cannot say why a hive
   went quiet, but it narrows the cause before you ask. The `--per-hive` output
   names each silent hive's recently worked
