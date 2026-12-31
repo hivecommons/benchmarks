@@ -81,9 +81,11 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
         if os.environ.get("MOCK_EMPTY_EVIDENCE"):
             emit_tar({"evidence/acme/widgets": None})
         else:
-            bundle = os.environ.get("MOCK_BUNDLE") or '__BUNDLE__'
-            emit_tar({"evidence/acme/widgets/7/deadbeef.json":
-                      json.dumps(json.loads(bundle)).encode()})
+            b = json.loads('__BUNDLE__')
+            if os.environ.get("MOCK_AUTHOR_NO_MODEL"):
+                # a bundle whose PR is agent-authored but carries no author.model
+                b["author"] = {k: v for k, v in b["author"].items() if k != "model"}
+            emit_tar({"evidence/acme/widgets/7/deadbeef.json": json.dumps(b).encode()})
     elif "launch-cost.json" in cmd:  # launch attribution store
         mode = os.environ.get("MOCK_LAUNCH_COST", "valid")
         if mode == "hang":     # a wedged pod: blocks well past any test bound
@@ -184,18 +186,6 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertEqual(self.status_of(), "ok")
         self.assertEqual(len(self.records()), 1)
         self.assertIn("done; run scripts/build-index.sh", p.stderr)
-
-    def test_modelless_agent_pr_surfaced_in_summary(self):
-        # The PR cannot become a record (the schema requires model.name), so
-        # the run must say it was dropped (WARN + no-model counter), not
-        # report a clean scrape with records=0 (#247).
-        b = dict(BUNDLE, author={"kind": "agent", "agent": "fixer", "backend": "claude"})
-        p = self.run_sh(MOCK_BUNDLE=json.dumps(b))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("WARN acme/widgets#7: agent PR without author.model, no author record written", p.stderr)
-        self.assertIn("records=0", p.stderr)
-        self.assertIn("no-model=1+0", p.stderr)
-        self.assertEqual(self.fleet_files(), [])
 
     def launch_cost_of(self, ns="hive-hosted-alpha"):
         with open(os.path.join(self.work, "mock-ctx", ns, "launch-cost")) as f:
@@ -396,6 +386,18 @@ class BackfillFromClusterTest(unittest.TestCase):
         # the skipped namespace reports zero records, not the earlier run's
         self.assertIn("records=0", p.stderr)
         self.assertIn("meta=failed", p.stderr)
+
+    def test_agent_pr_without_model_is_surfaced_not_dropped(self):
+        # #247: a model-less agent bundle converts to zero records; the run
+        # stays ok, but the per-namespace summary must count the skip and the
+        # converter's WARN must reach the caller, so records=0 cannot read as
+        # a hive with nothing to publish.
+        p = self.run_sh(MOCK_AUTHOR_NO_MODEL="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status_of(), "ok")
+        self.assertIn("records=0, launch-cost=fetched, costed=0+0, skipped_no_model=1+0", p.stderr)
+        self.assertIn("acme/widgets#7: agent PR without author.model, no author record written", p.stderr)
+        self.assertEqual(self.fleet_files(), [])   # nothing published
 
     def test_scrape_without_evidence_bundles_fails_the_run(self):
         p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")
