@@ -58,15 +58,16 @@ keeps its attributed-vs-imputed coverage share, and the `fleet_model_median`
 imputation covers unattributed PRs. The cost leaderboard becomes bill-based
 only through this door, not by re-estimating.
 
-### A promotion criterion for stored-but-unranked task kinds
+### Volume gates on ranked cells
 
-Only the four canonical kinds are ranked; other kinds are stored and counted
-but never reach a leaderboard ([METHODOLOGY.md](METHODOLOGY.md) §1). Next
-decision: write the rule that promotes a stored kind (e.g. `triage`, `docs`)
-to a leaderboard, so "when does my kind get ranked" has an answer other than
-"ask". Likewise, cells below the minimum n (10 for rates, 30 for cost) stay
-*insufficient data* until real fleet volume clears them; nothing backfills
-them.
+Cells below the minimum n (10 for rates, 30 for cost) stay *insufficient data*
+until real fleet volume clears them; nothing backfills them. The rule for
+promoting a stored-but-unranked task kind (e.g. `triage`, `docs`) to the
+leaderboard is now written down in [METHODOLOGY.md](METHODOLOGY.md) §1,
+"Promoting a stored kind to the leaderboard" (#258): defined work, at least 30
+records from at least 3 hives in each of the last 3 complete months, and never
+`unknown` or `other`. A kind gets ranked by a pull request that meets that
+rule, not by asking.
 
 ## Not planned
 

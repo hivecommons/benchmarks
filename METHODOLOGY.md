@@ -22,6 +22,36 @@ The leaderboard covers four task kinds:
 * The schema still accepts the wider enum; a missing `size.bucket` on an `issue-fix` record keeps
   the record in the data set but excludes it from the leaderboard until it is supplied.
 
+### Promoting a stored kind to the leaderboard
+
+A stored kind is promoted, joining the ranked kinds in the table above, by a pull request that
+shows it meets **all** of the following:
+
+1. **Defined work.** The PR adds the kind's row to the table above, saying what work it covers
+   and which agent role produces it. Where the kind does not open the PR it is measured on, the
+   row also says which metrics apply (as the Known limitations do for `pr-review`). A kind with
+   no definition cannot be ranked, so **`unknown` and `other` are never promotable**. They mean
+   "not classified", not a kind of work.
+2. **Volume.** In each of the **3 most recent complete calendar months**, the kind has at
+   least **30 non-synthetic records** (the cost minimum n of §4, so a cell can clear every
+   minimum) from at least **3 distinct hives** (`source.hive_id`), so no single hive's
+   classifier defines the kind. The PR cites the per-month record and hive counts computed
+   from `data/`.
+3. **Same change everywhere.** The PR also updates `RANKED_KINDS` in `site/app.js` and the
+   tests that pin it. It merges under the same 72 h lazy consensus as a schema change
+   (GOVERNANCE.md), because it changes what the default leaderboard shows.
+
+Notes:
+
+* A kind is never demoted for low volume. The minimum n of §4 already shows *insufficient data*
+  for thin cells, so the volume rule gates promotion only (`dependency-update`, ranked from v1,
+  would not clear it today).
+* `unknown` records are an exporter classification gap. Their share varies by hive and by hive
+  version, so reducing it is exporter work, not a ranking rule. Nothing in this repository
+  relabels records: a record counts under the kind its exporter wrote, and a newer exporter's
+  better classification counts from its first export onward. The site shows how many records in
+  the current selection are stored but not ranked.
+
 ## 2. Metrics
 
 **Primary**

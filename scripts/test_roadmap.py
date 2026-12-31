@@ -38,6 +38,28 @@ class RoadmapTest(unittest.TestCase):
         # The "Not planned" section is what gives a metric proposal a quick answer.
         self.assertIn("## Not planned", read("ROADMAP.md"))
 
+    def test_kind_promotion_criterion_is_written(self):
+        # #258: "when does my kind get ranked" has a written answer, and the
+        # roadmap points at it instead of listing it as an open decision.
+        text = read("METHODOLOGY.md")
+        self.assertIn("### Promoting a stored kind to the leaderboard", text)
+        self.assertIn("**`unknown` and `other` are never promotable**", text)
+        self.assertIn("**30 non-synthetic records**", text)
+        self.assertIn("**3 distinct hives**", text)
+        self.assertIn("**3 most recent complete calendar months**", text)
+        self.assertIn("RANKED_KINDS", text)
+        roadmap = read("ROADMAP.md")
+        self.assertIn("Promoting a stored kind to the leaderboard", roadmap)
+        self.assertNotIn("Next\ndecision: write the rule", roadmap)
+
+    def test_promotion_rule_names_the_real_site_constant(self):
+        # The rule tells a promotion PR to edit RANKED_KINDS; keep that true.
+        self.assertIn("const RANKED_KINDS = [", read("site", "app.js"))
+
+    def test_promotion_volume_floor_matches_cost_minimum_n(self):
+        # The volume floor is defined as §4's cost minimum n; keep the two in step.
+        self.assertIn("| Cost per merged PR | 30 |", read("METHODOLOGY.md"))
+
 
 if __name__ == "__main__":
     unittest.main()
