@@ -13,6 +13,10 @@
 # <work>/<ctx>/<ns>/launch-cost) and shown in the summary with the costed
 # record counts; a failed fetch fails the run, because those records would
 # otherwise publish with fleet-median imputed cost and nothing would say so.
+# The summary also carries skipped_no_model=A+R from convert-evidence.py (PRs
+# whose agent author or every verdict lacks a model, so no record is possible):
+# without it, records=0 reads as a hive with nothing to publish, not as data
+# lost to an exporter or bundle-schema change (#247).
 # The meta capture (hive_id, sandbox runtime and hive version from
 # /etc/hive/hive.yaml on the spoke) records an outcome as well (fetched /
 # missing-key / failed in <work>/<ctx>/<ns>/meta), and any outcome but
@@ -215,7 +219,7 @@ while read -r ctx ns; do
   # and new record ids), so it is left for a re-run instead (#234). Stale
   # record counts from an earlier run must not survive the skip.
   if [ "$(cat "$dir/meta" 2>/dev/null || echo unknown)" != fetched ]; then
-    rm -f "$dir/records" "$dir/costed"
+    rm -f "$dir/records" "$dir/costed" "$dir/skipped_no_model"
     continue
   fi
   [ -d "$dir/tree/evidence" ] || continue
@@ -236,6 +240,10 @@ while read -r ctx ns; do
   cat "$dir/convert.err" >&2
   # author+reviewer records that got an attributed cost, from convert-evidence.py's summary line
   grep -o 'costed=[0-9]*+[0-9]*' "$dir/convert.err" | tail -1 | sed 's/^costed=//' > "$dir/costed" || true
+  # records the converter had to skip for a missing model (agent author +
+  # reviewer halves), from the same summary line: those PRs publish nothing,
+  # so the count is the only line that separates data loss from quiet (#247)
+  grep -o 'skipped_no_model=[0-9]*+[0-9]*' "$dir/convert.err" | tail -1 | sed 's/^skipped_no_model=//' > "$dir/skipped_no_model" || true
   echo "$(python3 -c 'import glob,json,sys;print(sum(len(json.load(open(p))) for p in glob.glob(sys.argv[1]+"/*.json")))' "data/fleet/$hash")" > "$dir/records"
 done < "$WORK/namespaces.txt"
 
@@ -254,7 +262,7 @@ while read -r ctx ns; do
     [ "$lc" = fetched ] || [ "$lc" = missing ] || lc_failed="$lc_failed $ns($lc)"
     m=$(cat "$dir/meta" 2>/dev/null || echo unknown)
     [ "$m" = fetched ] || meta_failed="$meta_failed $ns($m)"
-    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), meta=$m" >&2
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), skipped_no_model=$(cat "$dir/skipped_no_model" 2>/dev/null || echo 0+0), meta=$m" >&2
   else
     failed="$failed $ns($status)"
     echo "  $ns ($ctx): $status" >&2

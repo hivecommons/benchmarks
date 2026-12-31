@@ -264,6 +264,57 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(recs, [])
 
+    def test_agent_pr_without_model_is_counted_and_warned(self):
+        # #247: the schema requires model.name, so an agent author without
+        # author.model cannot yield a record — but the skip must be counted
+        # (skipped_no_model=A+R) and named in a WARN, so it never reads as
+        # nothing to publish.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, recs = self.run_convert([bundle(author={"kind": "agent", "agent": "ci-fixer",
+                                                       "backend": "claude"})])
+        self.assertEqual(rc, 0)
+        self.assertEqual(recs, [])
+        self.assertIn("skipped_no_model=1+0", err.getvalue())
+        self.assertIn("acme/widgets#7: agent PR without author.model, no author record written",
+                      err.getvalue())
+        # repo#number only, never bundle contents (#221)
+        self.assertNotIn("ci-fixer", err.getvalue())
+
+    def test_model_less_verdicts_are_counted_and_warned(self):
+        b = bundle(author={"kind": "human", "login": "x"},
+                   verdicts=[{"verdict": "approve", "backend": "codex"}])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, recs = self.run_convert([b])
+        self.assertEqual(rc, 0)
+        self.assertEqual(recs, [])
+        self.assertIn("skipped_no_model=0+1", err.getvalue())
+        self.assertIn("acme/widgets#7: review verdicts without any model, no reviewer record written",
+                      err.getvalue())
+
+    def test_partial_model_verdicts_still_write_reviewer_record(self):
+        # Some verdicts carry a model: a reviewer record exists, so the
+        # model-less verdicts are not a drop and must not warn.
+        vs = [{"verdict": "approve"}, {"verdict": "comment", "model": "gpt-6", "backend": "codex"}]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, recs = self.run_convert([bundle(author={"kind": "human", "login": "x"}, verdicts=vs)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["agent"]["role"] for r in recs], ["reviewer"])
+        self.assertIn("skipped_no_model=0+0", err.getvalue())
+        self.assertNotIn("WARN", err.getvalue())
+
+    def test_clean_run_reports_zero_skips_and_no_warn(self):
+        vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex"}]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, recs = self.run_convert([bundle(verdicts=vs)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(recs), 2)
+        self.assertIn("skipped_no_model=0+0", err.getvalue())
+        self.assertNotIn("WARN", err.getvalue())
+
     def test_since_skips_old(self):
         _, recs = self.run_convert([bundle()], since="2026-02-01")
         self.assertEqual(recs, [])

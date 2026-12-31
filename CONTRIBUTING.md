@@ -22,6 +22,12 @@
   commands that remove the line, so remove it and keep your sign-off. `Co-authored-by:` lines
   for people and the hive's own agent footer are fine. The rules live in the shared reusable
   workflow pinned in [`.github/workflows/ai-credit-check.yml`](.github/workflows/ai-credit-check.yml).
+* The hive can ask the [CI rerun request workflow](.github/workflows/ci-rerun-request.yml)
+  to retry a completed, unsuccessful pull request run on the current head of an open PR.
+  It reruns only failed jobs for failed or timed-out runs, and reruns the whole run if
+  GitHub marked it cancelled or stale. The default limit is two reruns per run, so an
+  automatic retry after a flaky check is expected. Maintainers can disable the workflow
+  by setting the `HIVE_CI_RERUN_REQUEST` repository variable to `off`.
 * Data PRs: add files under `data/<org>/<yyyy-mm>/`, run `scripts/build-index.sh`, confirm it
   passes, and tick the privacy checklist in the PR template. Records the build reports as
   quarantined (schema-invalid) are excluded from the index; on a PR the build fails instead
