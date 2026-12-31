@@ -186,6 +186,9 @@ class PrRecordBaseTest(unittest.TestCase):
     def test_no_times_omits_derived_fields(self):
         # No merge/outcome/backfill block and no parseable created_at: the
         # derived times are omitted rather than crashing on round(None).
+        # Unit-level counterpart of #251's end-to-end
+        # test_bundle_without_times_omits_optional_fields_and_validates,
+        # pinning pr_record_base directly without the converter around it.
         _, out, _, _, _, _ = self.base([bundle(merge=None, created_at=None)])
         self.assertNotIn("wall_clock_s", out)
         self.assertNotIn("opened_at", out)
@@ -348,9 +351,11 @@ class ConvertTest(unittest.TestCase):
         _, b = self.run_convert([bundle()])
         self.assertEqual([r["id"] for r in a], [r["id"] for r in b])
 
-    def test_sentinel_findings_counted(self):
-        # A bundle carrying sentinel findings publishes the count (#246); the
-        # default fixture never sets sentinel, so the line had no reaching test.
+    def test_sentinel_findings_counted_end_to_end(self):
+        # End-to-end counterpart of #251's unit-level
+        # PrRecordBaseTest.test_sentinel_findings_counted (#246): a bundle
+        # carrying sentinel findings must publish the element count through
+        # the full conversion run, not only from pr_record_base.
         rc, recs = self.run_convert([bundle(sentinel=[{"rule": "x"}, {"rule": "y"}])])
         self.assertEqual(rc, 0)
         self.assertEqual([r["quality"]["sentinel_findings"] for r in recs], [2])
