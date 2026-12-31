@@ -325,7 +325,7 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
     def test_backfill_exit_conditions_are_pinned_to_the_script(self):
         # #216: the Detect paragraph tells on-call what a nonzero exit from
         # the manual backfill means before they investigate the hive itself.
-        # The script exits 1 in five cases; the runbook must name each one,
+        # The script exits 1 in six cases; the runbook must name each one,
         # so a new exit (the #179 launch-cost failure was the first to be
         # left off the list; the #234 meta capture failure was the second)
         # cannot silently strand the operator on a two-condition contract.
@@ -345,12 +345,14 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
              "the meta capture failed for a namespace that scraped ok"),
             ("ERROR: launch-cost fetch failed for:",
              "the launch-cost fetch failed for a namespace that scraped ok"),
+            ("ERROR: no signing key in the registry for:",
+             "no signing key was in the registry for a namespace that scraped ok"),
         ):
             self.assertIn(err, script, err)
             self.assertIn(claim, flat, claim)
-        # Every exit-1 site is named above: a sixth exit fails here until
+        # Every exit-1 site is named above: a seventh exit fails here until
         # the runbook lists it.
-        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 5)
+        self.assertEqual(len(re.findall(r"^ *exit 1$", script, re.M)), 6)
         # The meta exit writes nothing for the hive (it would be re-keyed);
         # the launch-cost exit is the one case where the records exist: the
         # paragraph must say so, or on-call re-scrapes a healthy hive.

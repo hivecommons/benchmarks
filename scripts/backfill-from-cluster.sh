@@ -4,6 +4,7 @@
 # them to benchmark records and write them under data/fleet/<hive_hash>/.
 #
 #   scripts/backfill-from-cluster.sh [--contexts "hive-oke lke648397-ctx"] [--since YYYY-MM-DD] [--work DIR]
+#                                     [--require-keys]
 #
 # Needs kubectl (exec access to the spoke pods), python3, gh (repo visibility),
 # timeout(1) (bounds the kubectl execs; without it they run unbounded).
@@ -28,6 +29,19 @@
 # hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
 # are merged into the hive/month file by stable id (the new copy wins).
 #
+# Signatures (#254): every bundle's seal hash is checked by
+# scripts/convert-evidence.py (a bundle whose content changed after sealing is
+# dropped). When the hive's Ed25519 public key is committed to the registry at
+# keys/<hive_hash>.pub (see keys/README.md), it is passed to the converter as
+# --verify-key, and a bundle that is not signed under that key is dropped too,
+# so its records never publish. A hive whose key is not in the registry
+# publishes hash-checked only: the outcome is recorded per namespace
+# (registered / missing in <work>/<ctx>/<ns>/verify-key), shown in the summary
+# as key=<outcome> and named in a WARN, because the registry only proves
+# anything once the key comes from its owner rather than the spoke. With
+# --require-keys a missing key fails the run instead (the namespace is left
+# unconverted), so the pipeline can be made fail-closed once every publishing
+# hive has registered a key.
 # Every namespace matching the hive-hosted-* selector must produce evidence:
 # the run records a per-namespace outcome (ok / no-pod / exec-failed /
 # no-evidence in <work>/<ctx>/<ns>/status), prints a summary, and exits nonzero when
@@ -43,11 +57,13 @@ cd "$(dirname "$0")/.."
 CONTEXTS="hive-oke lke648397-ctx"
 SINCE=""
 WORK=".cache/backfill"
+REQUIRE_KEYS=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --contexts) CONTEXTS=$2; shift 2;;
     --since) SINCE=$2; shift 2;;
     --work) WORK=$2; shift 2;;
+    --require-keys) REQUIRE_KEYS=yes; shift;;
     *) echo "unknown flag $1" >&2; exit 2;;
   esac
 done
@@ -219,7 +235,7 @@ while read -r ctx ns; do
   # and new record ids), so it is left for a re-run instead (#234). Stale
   # record counts from an earlier run must not survive the skip.
   if [ "$(cat "$dir/meta" 2>/dev/null || echo unknown)" != fetched ]; then
-    rm -f "$dir/records" "$dir/costed" "$dir/skipped_no_model"
+    rm -f "$dir/records" "$dir/costed" "$dir/skipped_no_model" "$dir/verify-key"
     continue
   fi
   [ -d "$dir/tree/evidence" ] || continue
@@ -230,9 +246,27 @@ while read -r ctx ns; do
   case "$(cat "$dir/ctx.txt")" in *lke*) cluster=lke;; *oke*) cluster=oke;; *) cluster=$(cat "$dir/ctx.txt");; esac
   LC=""; [ -f "$dir/launch-cost.json" ] && LC="$dir/launch-cost.json"
   hash=$(python3 -c "import hashlib,sys;print(hashlib.sha256(('hivecommons-benchmarks/v1/'+sys.argv[1]).encode()).hexdigest()[:16])" "$hid")
+  # Signature verification (#254): the registry at keys/<hive_hash>.pub holds
+  # the hive's Ed25519 public key, committed by its owner (keys/README.md).
+  # Found → the converter drops any bundle not signed under it. Missing →
+  # hash-checked only, named in a WARN so the gap stays visible; with
+  # --require-keys the namespace is left unconverted and the run fails, so
+  # unverified evidence is withheld rather than published.
+  KEY=""
+  if [ -f "keys/$hash.pub" ]; then
+    KEY="keys/$hash.pub"
+    echo registered > "$dir/verify-key"
+  else
+    echo missing > "$dir/verify-key"
+    echo "WARN $ctx/$ns: no keys/$hash.pub in the key registry; this hive's bundles are checked against their seal hash only, not a signature (the owner adds the key with a PR, see keys/README.md)" >&2
+    if [ "$REQUIRE_KEYS" = yes ]; then
+      rm -f "$dir/records" "$dir/costed" "$dir/skipped_no_model"
+      continue
+    fi
+  fi
   if ! python3 scripts/convert-evidence.py --evidence "$dir/tree/evidence" --hive-id "$hid" --hive-version "$ver" --cluster "$cluster" \
     --sandbox-runtime "$runtime" --public-repos "$WORK/public-repos.txt" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
-    ${LC:+--launch-cost "$LC"} 2>"$dir/convert.err"; then
+    ${LC:+--launch-cost "$LC"} ${KEY:+--verify-key "$KEY"} 2>"$dir/convert.err"; then
     cat "$dir/convert.err" >&2
     echo "ERROR $ctx/$ns: convert-evidence.py failed" >&2
     exit 1
@@ -253,6 +287,7 @@ ok_count=0
 failed=""
 lc_failed=""
 meta_failed=""
+key_failed=""
 while read -r ctx ns; do
   dir="$WORK/$ctx/$ns"
   status=$(cat "$dir/status" 2>/dev/null || echo unknown)
@@ -262,7 +297,14 @@ while read -r ctx ns; do
     [ "$lc" = fetched ] || [ "$lc" = missing ] || lc_failed="$lc_failed $ns($lc)"
     m=$(cat "$dir/meta" 2>/dev/null || echo unknown)
     [ "$m" = fetched ] || meta_failed="$meta_failed $ns($m)"
-    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), skipped_no_model=$(cat "$dir/skipped_no_model" 2>/dev/null || echo 0+0), meta=$m" >&2
+    k=$(cat "$dir/verify-key" 2>/dev/null || echo unknown)
+    # key resolution only runs for namespaces that got as far as converting
+    # (meta fetched), and only --require-keys makes a missing key a failure —
+    # otherwise the WARN and key=missing in this line are the whole contract
+    if [ "$REQUIRE_KEYS" = yes ] && [ "$m" = fetched ] && [ "$k" != registered ]; then
+      key_failed="$key_failed $ns($k)"
+    fi
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), skipped_no_model=$(cat "$dir/skipped_no_model" 2>/dev/null || echo 0+0), meta=$m, key=$k" >&2
   else
     failed="$failed $ns($status)"
     echo "  $ns ($ctx): $status" >&2
@@ -275,6 +317,10 @@ if [ -n "$failed" ]; then
 fi
 if [ -n "$meta_failed" ]; then
   echo "ERROR: meta capture failed for:$meta_failed; their records were not written - without the hive_id from /etc/hive/hive.yaml the hive would be re-keyed to the namespace suffix (a new fleet dir and new record ids, so its history would duplicate on the leaderboard) - fix the namespaces above (see the WARN lines) and re-run before committing" >&2
+  exit 1
+fi
+if [ -n "$key_failed" ]; then
+  echo "ERROR: no signing key in the registry for:$key_failed; their records were not written (--require-keys) - a bundle from a hive without a registered key cannot be signature-checked, so its records are withheld rather than published unverified - add the hive's key with a PR (see keys/README.md) and re-run before committing" >&2
   exit 1
 fi
 if [ -n "$lc_failed" ]; then

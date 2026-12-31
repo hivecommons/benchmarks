@@ -50,6 +50,14 @@ hive spoke ──hourly POST /api/benchmarks/ingest──▶ hub (/data/benchmar
    `GET /api/benchmarks/export?since=`. Implementation: hivecommons/hive#17716 (RFC #17694).
    Until that ships to every hive, `scripts/backfill-from-cluster.sh` does the same from
    `kubectl`, and a nightly workflow rebuilds the index.
+4. **Evidence is checked before it publishes.** Every bundle's seal hash is verified on
+   conversion — a bundle whose content changed after sealing is dropped, not published. When
+   the hive's Ed25519 public key is registered in [`keys/`](keys/) (one file per hive,
+   committed by its owner), its signature is verified too: a bundle not signed under that key
+   never becomes a record. Hives without a registered key publish hash-checked only; the run's
+   summary says which is which per hive (`key=registered` / `key=missing`), and
+   `--require-keys` withholds an unregistered hive's records entirely. See
+   [keys/README.md](keys/README.md).
 
 Each hive's hash is shown to its owner in the dashboard (Settings → Benchmarks) and listed in the
 "Contributing hives" table on the site. What hive already collects is written up in

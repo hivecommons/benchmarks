@@ -80,6 +80,13 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
             time.sleep(60)   # a wedged pod: blocks well past any test bound
         if os.environ.get("MOCK_EMPTY_EVIDENCE"):
             emit_tar({"evidence/acme/widgets": None})
+        elif os.environ.get("MOCK_SIGNED"):
+            # a sealed, signed bundle (scripts/testdata/evidence-sealed-
+            # signed.json, signed under the test key): emitted verbatim,
+            # because the seal hash is over the file's exact bytes —
+            # re-serializing it would change number spellings and break it
+            with open(os.environ["MOCK_SIGNED"], "rb") as f:
+                emit_tar({"evidence/o/r/7/abc.json": f.read()})
         else:
             b = json.loads('__BUNDLE__')
             if os.environ.get("MOCK_AUTHOR_NO_MODEL"):
@@ -153,7 +160,7 @@ class BackfillFromClusterTest(unittest.TestCase):
             f.write(src)
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
 
-    def run_sh(self, **mock_env):
+    def run_sh(self, *args, **mock_env):
         env = dict(os.environ)
         # mockbin first so kubectl/gh resolve to the mocks; python3, tar,
         # split, ... keep resolving from the real PATH.
@@ -161,7 +168,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         env.update(mock_env)
         return subprocess.run(
             ["bash", os.path.join(self.root, "scripts", "backfill-from-cluster.sh"),
-             "--contexts", "mock-ctx", "--work", self.work],
+             "--contexts", "mock-ctx", "--work", self.work, *args],
             capture_output=True, text=True, env=env)
 
     def records(self):
@@ -421,6 +428,115 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("no hive-hosted-* namespaces matched", p.stderr)
         self.assertIn("mock-ctx", p.stderr)            # the empty context is named
         self.assertEqual(self.fleet_files(), [])
+
+    # #254, the half PR #255 left open: signatures are only checked when a key
+    # is given, and no keys were published. The registry at keys/<hash>.pub is
+    # what the backfill resolves: registered → --verify-key (bundles not signed
+    # under it drop before records publish), missing → hash-checked only, with
+    # the gap recorded per namespace and named in a WARN.
+
+    SIGNED = os.path.join(HERE, "testdata", "evidence-sealed-signed.json")
+    # the key scripts/test_convert_evidence.py seals its testdata under (seed 0..31)
+    TEST_PUB = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+
+    def hive_hash_of(self, hive_id="mock-hive"):
+        return hashlib.sha256(f"hivecommons-benchmarks/v1/{hive_id}".encode()).hexdigest()[:16]
+
+    def write_key(self, key=TEST_PUB, hive_id="mock-hive"):
+        os.makedirs(os.path.join(self.root, "keys"), exist_ok=True)
+        path = os.path.join(self.root, "keys", f"{self.hive_hash_of(hive_id)}.pub")
+        with open(path, "w") as f:
+            f.write(key)
+        return path
+
+    def key_of(self, ns="hive-hosted-alpha"):
+        with open(os.path.join(self.work, "mock-ctx", ns, "verify-key")) as f:
+            return f.read().strip()
+
+    def test_hive_without_registered_key_publishes_and_names_the_gap(self):
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.key_of(), "missing")
+        self.assertIn(f"no keys/{self.hive_hash_of()}.pub in the key registry", p.stderr)
+        self.assertIn("key=missing", p.stderr)
+        self.assertEqual(len(self.records()), 1)   # hash-checked records still publish
+
+    def test_registered_key_verifies_signed_bundles(self):
+        self.write_key()
+        p = self.run_sh(MOCK_SIGNED=self.SIGNED)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.key_of(), "registered")
+        self.assertIn("key=registered", p.stderr)
+        self.assertNotIn("in the key registry", p.stderr)   # no missing-key WARN
+        self.assertIn("seal=0/0/1", p.stderr)               # the bundle verified
+        recs = self.records()
+        self.assertEqual(len(recs), 2)                      # author + reviewer record
+        author = [r for r in recs if r["agent"]["role"] == "author"][0]
+        self.assertEqual(author["model"]["name"], "claude-opus-4-6")
+
+    def test_registered_key_drops_unsigned_bundles(self):
+        # the default mock bundle is not even sealed: with a key registered it
+        # must drop (fail the record, not the run) instead of publishing
+        self.write_key()
+        p = self.run_sh()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.key_of(), "registered")
+        self.assertIn("not sealed, but a verify key was given", p.stderr)
+        self.assertIn("records=0", p.stderr)
+        self.assertIn("key=registered", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_registered_key_drops_tampered_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            tampered = os.path.join(d, "tampered.json")
+            with open(self.SIGNED, encoding="utf-8") as f:
+                text = f.read()
+            with open(tampered, "w", encoding="utf-8") as f:
+                f.write(text.replace('"claude-opus-4-6"', '"claude-fake-9"'))
+            self.write_key()
+            p = self.run_sh(MOCK_SIGNED=tampered)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.key_of(), "registered")
+        self.assertIn("hash mismatch: bundle content changed after sealing", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_wrong_registered_key_drops_signed_bundles(self):
+        # a key that is not the one the bundle was signed under pins the hive
+        # to its registered key: verification fails, nothing publishes
+        self.write_key(key="11" * 32)
+        p = self.run_sh(MOCK_SIGNED=self.SIGNED)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.key_of(), "registered")
+        self.assertIn("signature does not verify under the given key", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_require_keys_fails_the_run_when_key_missing(self):
+        p = self.run_sh("--require-keys")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.key_of(), "missing")
+        self.assertIn("key=missing", p.stderr)
+        self.assertIn("ERROR: no signing key in the registry for: hive-hosted-alpha(missing)", p.stderr)
+        self.assertNotIn("done; run", p.stderr)
+        self.assertEqual(self.fleet_files(), [])
+
+    def test_require_keys_publishes_when_key_registered(self):
+        self.write_key()
+        p = self.run_sh("--require-keys", MOCK_SIGNED=self.SIGNED)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("key=registered", p.stderr)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_stale_key_outcome_from_earlier_run_is_not_summarized(self):
+        self.write_key()
+        self.assertEqual(self.run_sh(MOCK_SIGNED=self.SIGNED).returncode, 0)
+        os.remove(os.path.join(self.root, "keys", f"{self.hive_hash_of()}.pub"))
+        p = self.run_sh("--require-keys", MOCK_SIGNED=self.SIGNED)   # same --work dir
+        self.assertNotEqual(p.returncode, 0)
+        # the skipped namespace reports the key it has now and zero records,
+        # not the earlier run's registered key and record count
+        self.assertIn("records=0", p.stderr)
+        self.assertIn("key=missing", p.stderr)
+        self.assertNotIn("key=registered", p.stderr)
 
 
 if __name__ == "__main__":

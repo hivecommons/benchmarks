@@ -102,9 +102,13 @@ Cross-model differences are observational, not experimental.
   ACMM level before comparing.
 * Costs are list-price estimates (see README); `wall_clock_s` is PR open to merge, not agent runtime.
 * Small groups are noisy even above the minimum n; read the interval.
-* **Provenance is checked only as far as the seal hash.** `scripts/convert-evidence.py` drops a
-  bundle whose content does not match its `hash` (#254), which catches an accidental or careless
-  edit. Anyone who edits a bundle can recompute the hash, though, so a matching hash does not
-  prove which hive wrote it. The converter can verify a bundle's Ed25519 signature
-  (`--verify-key`), but no hive public keys are published here yet, so published records are not
-  signature-checked.
+* **Provenance is checked as far as the seal hash, and the signature when the hive's key is
+  registered.** `scripts/convert-evidence.py` drops a bundle whose content does not match its
+  `hash` (#254), which catches an accidental or careless edit. Anyone who edits a bundle can
+  recompute the hash, though, so a matching hash does not prove which hive wrote it. When the
+  hive's Ed25519 public key is committed to the [`keys/`](keys/) registry (added by its owner,
+  see keys/README.md), `scripts/backfill-from-cluster.sh` passes it to the converter and a
+  bundle that is not signed under it is dropped too, so those records are signature-verified
+  end to end. Hives whose key is not registered yet publish hash-checked only; each run's
+  summary says which hives those are (`key=missing`), and `--require-keys` withholds their
+  records instead of publishing them unverified.
