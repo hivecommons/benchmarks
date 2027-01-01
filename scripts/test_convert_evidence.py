@@ -190,6 +190,46 @@ class SealTest(unittest.TestCase):
 
 HIVE = {"hash": "h", "version": "1", "exporter": "t", "cluster": None}
 
+# Fixtures whose union carries every path BUNDLE_FIELDS declares (#275):
+# one merged bundle (merge event + quality block), one merged through the
+# backfill outcome, one closed through outcome and backfill — the mutually
+# exclusive bundle states, so each field is exercised in the state that
+# reads it.
+FULL_MERGED = bundle(
+    policy={"acmm_level": 5},
+    human_actions=[{"actor": "a", "kind": "label"}, {"actor": "b", "kind": "comment"}],
+    reverted_by=["pr-1"],
+    followed_up_by=["pr-2"],
+    issue_reopens=[{"issue": 9}],
+    issue_closures=[{"issue": 3, "repo": "acme/widgets"}],
+    sentinel=[{"rule": "r"}, {"rule": "r"}, {"rule": "r"}],
+    merge={"opened_at": "2026-01-01T00:00:00Z", "at": "2026-01-01T02:00:00Z", "method": "rebase"},
+    verdicts=[{"verdict": "approve", "confidence": 0.5, "model": "gpt-6", "backend": "codex"}],
+)
+FULL_OUTCOME_MERGED = bundle(merge=None, outcome={"state": "merged", "merged_at": "2026-01-01T03:00:00Z"})
+FULL_BACKFILL_CLOSED = bundle(merge=None, outcome={"state": "closed", "closed_at": "2026-01-01T04:00:00Z"},
+                              backfill={"state": "closed", "closed_at": "2026-01-01T05:00:00Z"})
+
+
+def bundle_paths(b):
+    """Dotted paths a fixture bundle carries, in BUNDLE_FIELDS' terms (list
+    items flatten to "verdicts[].model"), so the fixtures cannot drift from
+    the declared field list check-hive-ports-drift.py pins to hive's schema."""
+    out = set()
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            for k, val in v.items():
+                p = "%s.%s" % (path, k) if path else k
+                out.add(p)
+                walk(val, p)
+        elif isinstance(v, list) and v:
+            for item in v:
+                walk(item, path + "[]")
+
+    walk(b, "")
+    return out
+
 
 class PrRecordBaseTest(unittest.TestCase):
     def base(self, bundles, public=()):
@@ -272,6 +312,65 @@ class PrRecordBaseTest(unittest.TestCase):
         self.assertNotIn("wall_clock_s", out)
         self.assertNotIn("opened_at", out)
         self.assertNotIn("merged_at", out)
+
+
+class BundleFieldsTest(unittest.TestCase):
+    """BUNDLE_FIELDS is the hand-kept copy of the bundle field-name contract
+    (#275). These tests tie the list to fixtures whose values the assertions
+    here and in PrRecordBaseTest/ConvertTest prove the converter reads;
+    check-hive-ports-drift.py resolves every path against hive's own bundle
+    schema, so a field renamed in hive fails the nightly check instead of
+    silently skewing records."""
+
+    def base(self, b):
+        return ce.pr_record_base("acme/widgets", 7, [b], HIVE, set(), "now")
+
+    def test_fixtures_cover_exactly_the_declared_fields(self):
+        covered = set()
+        for b in (FULL_MERGED, FULL_OUTCOME_MERGED, FULL_BACKFILL_CLOSED):
+            covered |= bundle_paths(b)
+        # Every declared path is exercised by a fixture...
+        self.assertLessEqual(set(ce.BUNDLE_FIELDS), covered)
+        # ...and the fixtures carry nothing undeclared beyond the fields the
+        # converter must ignore (login is kept in the base fixture to prove
+        # no leaks; the list payloads are presence-only).
+        self.assertEqual(covered - set(ce.BUNDLE_FIELDS),
+                         {"author.login", "human_actions[].actor", "human_actions[].kind",
+                          "issue_reopens[].issue", "sentinel[].rule"})
+
+    def test_merged_bundle_reads_every_quality_field(self):
+        _, out, quality, task, _, month = self.base(FULL_MERGED)
+        self.assertEqual(out["merge_method"], "rebase")
+        self.assertEqual(out["human_interventions"], 2)
+        self.assertEqual(out["review_confidence"], 0.5)
+        self.assertTrue(quality["reverted_within_14d"])
+        self.assertTrue(quality["followed_up_within_14d"])
+        self.assertTrue(quality["issue_reopened"])
+        self.assertEqual(quality["sentinel_findings"], 3)
+        self.assertEqual(quality["acmm_level"], 5)
+        self.assertEqual(task["acmm_level"], 5)
+        self.assertEqual(month, "2026-01")
+
+    def test_outcome_merged_bundle_reads_the_backfilled_merge(self):
+        # No merge event: merged comes from outcome.state, merged_at from
+        # outcome.merged_at, and the method is recorded as unrecorded.
+        _, out, _, _, _, _ = self.base(FULL_OUTCOME_MERGED)
+        self.assertTrue(out["pr_merged"])
+        self.assertEqual(out["merged_at"], "2026-01-01T03:00:00Z")
+        self.assertEqual(out["merge_method"], "unrecorded")
+        self.assertEqual(out["wall_clock_s"], 3 * 3600)
+
+    def test_backfill_closed_bundle_reads_the_backfilled_close(self):
+        # Closed through both outcome and backfill: outcome.closed_at wins,
+        # and backfill.state alone would close it too.
+        _, out, _, _, _, _ = self.base(FULL_BACKFILL_CLOSED)
+        self.assertFalse(out["pr_merged"])
+        self.assertTrue(out["pr_closed_unmerged"])
+        self.assertEqual(out["wall_clock_s"], 4 * 3600)
+        _, out, _, _, _, _ = self.base(bundle(merge=None, outcome=None,
+                                              backfill={"state": "closed", "closed_at": "2026-01-01T05:00:00Z"}))
+        self.assertTrue(out["pr_closed_unmerged"])
+        self.assertEqual(out["wall_clock_s"], 5 * 3600)
 
 
 class ConvertTest(unittest.TestCase):

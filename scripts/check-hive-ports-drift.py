@@ -10,6 +10,21 @@ mismatches, so a folding rule or family added in hive fails here instead of
 silently splitting a model's index row or cost median, or a new harness
 stopping the Pages build (#156).
 
+The gate also covers the three data contracts the #183 comparisons miss
+(#275), each hand-parsed here with no mechanical tie to the owner until now:
+
+* the evidence-bundle field names convert-evidence.py reads
+  (BUNDLE_FIELDS), pinned against hive's own bundle schema
+  (src/pkg/evidence/schema/v1.json);
+* the launch-cost store's sections and keys (costlib.LAUNCH_STORE_SHAPE),
+  pinned against the Go structs that write the store
+  (pkg/dashboard/collect/launch_cost*.go, pkg/tokens/launch.go), the way
+  check-pricing-drift.py parses pricing.go;
+* the cost-ref spelling — how hive's launch log keys spend to PRs —
+  replayed from hive's own TestCostRefsSpellBothForms fixture through
+  convert-evidence.py's cost_refs, together with the costKind constants
+  convert.go stamps the refs with.
+
 Warn-only by default (exit 0, GitHub ::warning:: lines); pass --fail to exit
 1 on drift. Network errors are warnings unless --fail. --fail-on-drift exits
 1 on drift, so a scheduled alert does not fire on a transient fetch failure.
@@ -18,14 +33,18 @@ test table unreadable): exit 0 there would disable the alert without anyone
 noticing.
 
 Differences the ports legitimately carry are listed in KNOWN_RESOLVE_DIFFERENCES,
-KNOWN_CANONICAL_DIFFERENCES and KNOWN_NORMALIZE_DIFFERENCES (the style of
-scripts/test_normalizers_agree.py):
+KNOWN_CANONICAL_DIFFERENCES, KNOWN_NORMALIZE_DIFFERENCES,
+KNOWN_STORE_DIFFERENCES, KNOWN_BUNDLE_DIFFERENCES and
+KNOWN_COST_REF_DIFFERENCES (the style of scripts/test_normalizers_agree.py):
 an unlisted mismatch is drift, a listed difference that no longer differs is
 drift, and a listed difference whose value changed is drift, so the lists
 cannot rot into a place to hide drift.
 
 Usage: check-hive-ports-drift.py [--fail | --fail-on-drift]
        [--modelfamily-test PATH] [--pricing-test PATH] [--convert PATH]
+       [--convert-test PATH] [--bundle-schema PATH]
+       [--store-collector PATH] [--store-join PATH]
+       [--store-rollup PATH] [--store-launch PATH]
 
 Stdlib only.
 """
@@ -52,6 +71,18 @@ HIVE_REF = "v6"
 MODEL_FAMILY_TEST_URL = "https://github.com/%s/blob/%s/src/pkg/modelfamily/modelfamily_test.go" % (HIVE_REPO, HIVE_REF)
 PRICING_TEST_URL = "https://github.com/%s/blob/%s/src/pkg/tokens/pricing_test.go" % (HIVE_REPO, HIVE_REF)
 CONVERT_URL = "https://github.com/%s/blob/%s/src/pkg/evidence/benchmarks/convert.go" % (HIVE_REPO, HIVE_REF)
+CONVERT_TEST_URL = "https://github.com/%s/blob/%s/src/pkg/evidence/benchmarks/convert_test.go" % (HIVE_REPO, HIVE_REF)
+BUNDLE_SCHEMA_URL = "https://github.com/%s/blob/%s/src/pkg/evidence/schema/v1.json" % (HIVE_REPO, HIVE_REF)
+# The launch-cost store's writer, by source key (see STORE_STRUCTS).
+STORE_SOURCE_URLS = {
+    "collector": "https://github.com/%s/blob/%s/src/pkg/dashboard/collect/launch_cost_collector.go" % (HIVE_REPO, HIVE_REF),
+    "join": "https://github.com/%s/blob/%s/src/pkg/dashboard/collect/launch_cost.go" % (HIVE_REPO, HIVE_REF),
+    "rollup": "https://github.com/%s/blob/%s/src/pkg/dashboard/collect/launch_cost_rollup.go" % (HIVE_REPO, HIVE_REF),
+    "launch": "https://github.com/%s/blob/%s/src/pkg/tokens/launch.go" % (HIVE_REPO, HIVE_REF),
+}
+# CLI flag reading each store source from a path instead of fetching it.
+STORE_PATH_ARGS = {"collector": "store_collector", "join": "store_join",
+                   "rollup": "store_rollup", "launch": "store_launch"}
 
 # hive's modelfamily tests spell the sentinel ids as constants.
 _RESOLVED_CONSTS = {"Auto": "auto", "Unknown": "unknown"}
@@ -159,16 +190,109 @@ def parse_known_harnesses(src):
     return harnesses
 
 
+_COST_KIND = re.compile(r'\bcostKind(Issue|PR)\s*=\s*"([^"]+)"')
+_COST_REF_INPUT = re.compile(r'b := &evidence\.Bundle\{Repo: "([^"]+)", Number: (\d+), '
+                             r'IssueClosures: \[\]evidence\.IssueClosure\{\{Issue: (\d+)\}\}\}')
+_COST_REF_ROW = re.compile(r'\{"([^"]+)", "([^"]+)"\}')
+
+
+def parse_cost_kinds(src):
+    """{"issue": "issue", "pr": "pr"} from convert.go's costKind constants:
+    the kinds hive's cost refs are stamped with."""
+    kinds = dict((name.lower(), val) for name, val in _COST_KIND.findall(src))
+    if "issue" not in kinds or "pr" not in kinds:
+        raise ValueError("costKind constants not found in convert.go")
+    return kinds
+
+
+def parse_cost_ref_cases(src):
+    """(repo, number, closed_issue, {ref: kind}) from hive's
+    TestCostRefsSpellBothForms: the fixture that pins how the launch log
+    keys spend to PRs (author kicks: the PR itself and the issues it
+    closed, spelled both full and short, kind issue)."""
+    body = _func_body(src, "TestCostRefsSpellBothForms")
+    m = _COST_REF_INPUT.search(body)
+    if not m:
+        raise ValueError("cost-ref fixture bundle not found in TestCostRefsSpellBothForms")
+    repo, number, issue = m.group(1), int(m.group(2)), int(m.group(3))
+    want_line = next((l for l in body.splitlines() if "want := []CostRef{" in l), None)
+    if not want_line:
+        raise ValueError("cost-ref want table not found in TestCostRefsSpellBothForms")
+    want = dict(_COST_REF_ROW.findall(want_line))
+    if not want:
+        raise ValueError("no cost refs parsed from the want table")
+    return repo, number, issue, want
+
+
+_STRUCT = re.compile(r"type (\w+) struct \{(.*?)\n\}", re.S)
+_STRUCT_TAG = re.compile(r'json:"([a-zA-Z0-9_]+)')
+_GO_COMMENT = re.compile(r"//[^\n]*")
+
+
+def parse_go_struct_keys(src, name):
+    """The json tag names of one Go struct, as a set. The struct must carry
+    at least one tagged field, or the source moved and the check says so."""
+    for struct, body in _STRUCT.findall(_GO_COMMENT.sub("", src)):
+        if struct == name:
+            keys = set(_STRUCT_TAG.findall(body))
+            if not keys:
+                raise ValueError("no json tags parsed from struct %s" % name)
+            return keys
+    raise ValueError("struct %s not found in hive store source" % name)
+
+
+def parse_bundle_paths(schema_src):
+    """The dotted property paths of hive's bundle schema (v1.json), arrays
+    flattened to "verdicts[].model" and $defs resolved; the field-name
+    contract of pkg/evidence.Bundle, kept by hive's own schema tests."""
+    root = json.loads(schema_src)
+    if not isinstance(root, dict) or "properties" not in root:
+        raise ValueError("bundle schema has no properties")
+    out = set()
+
+    def walk(node, path, seen=()):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            if ref in seen:
+                return  # recursive $def: its paths are already collected
+            defs = root.get("$defs") or {}
+            name = ref.rsplit("/", 1)[-1]
+            if name not in defs:
+                raise ValueError("bundle schema $ref %r does not resolve" % ref)
+            node = defs[name]
+            seen = seen + (ref,)
+        for k, v in (node.get("properties") or {}).items():
+            if not isinstance(v, dict):
+                continue
+            p = "%s.%s" % (path, k) if path else k
+            out.add(p)
+            walk(v, p, seen)
+            items = v.get("items")
+            if isinstance(items, dict):
+                walk(items, p + "[]", seen)
+
+    walk(root, "")
+    if not out:
+        raise ValueError("no property paths parsed from the bundle schema")
+    return out
+
+
+def load_converter():
+    """convert-evidence.py as a module: the repo-side copy of the bundle
+    conversion (BUNDLE_FIELDS, cost_refs) this check diffs against hive's."""
+    spec = importlib.util.spec_from_file_location("check_ports_convert_evidence", CONVERTER_PATH)
+    ce = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ce)
+    return ce
+
+
 def load_harness_copies():
     """(schema enum set, convert-evidence.py HARNESSES set), the two repo-side
     harness lists this check diffs against hive's."""
     with open(SCHEMA_PATH) as f:
         schema = json.load(f)
     enum = set(schema["properties"]["agent"]["properties"]["harness"]["enum"]) - {"other"}
-    spec = importlib.util.spec_from_file_location("check_ports_convert_evidence", CONVERTER_PATH)
-    ce = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ce)
-    return enum, ce.HARNESSES
+    return enum, load_converter().HARNESSES
 
 
 # (model, provider) -> ((hive canonical, vendor, effort), (port canonical,
@@ -219,6 +343,122 @@ KNOWN_CANONICAL_DIFFERENCES = {
 # normalize_model is in sync with hive's normalizeModelID today; an entry here
 # follows the same rules as KNOWN_RESOLVE_DIFFERENCES.
 KNOWN_NORMALIZE_DIFFERENCES = {}
+
+# Launch-cost store shape (costlib.LAUNCH_STORE_SHAPE) -> the Go struct that
+# writes each section, by store source key (STORE_SOURCE_URLS). Only the
+# keys the index reads are compared; extra Go fields are fine.
+STORE_STRUCTS = {
+    "": ("collector", "persistedLaunchCost"),
+    "snapshot": ("join", "LaunchCostResponse"),
+    "snapshot.by_launch[]": ("join", "LaunchCostEntry"),
+    "daily_rollup[]": ("rollup", "LaunchCostDailyRollup"),
+    "daily_rollup[].by_ref[]": ("rollup", "LaunchCostRollupRef"),
+    "live_launches{}": ("rollup", "launchCostLiveLaunch"),
+    "refs[]": ("launch", "LaunchRef"),
+}
+
+# (shape path, repo key) -> the key hive's writer struct spells for it. Every
+# entry must still differ exactly as listed, or the check fails; see the
+# module docstring. Empty today: costlib reads the store exactly as hive
+# writes it.
+KNOWN_STORE_DIFFERENCES = {}
+
+# bundle field path -> the path hive's bundle schema spells for it. Same
+# rules as KNOWN_RESOLVE_DIFFERENCES. Empty today: convert-evidence.py reads
+# the bundle fields exactly as hive's schema names them.
+KNOWN_BUNDLE_DIFFERENCES = {}
+
+# (role, ref) -> (hive kind, port kind) for a cost ref the launch log and
+# convert-evidence.py spell differently. Same rules as
+# KNOWN_RESOLVE_DIFFERENCES. Empty today.
+KNOWN_COST_REF_DIFFERENCES = {}
+
+
+def compare_launch_store(shape, go_keys):
+    """Drift messages between costlib's declared store shape and the Go
+    structs that write the store. Every key the index reads must still be
+    spelled the same in its writer struct; the mapping itself is checked
+    both ways so a new shape path cannot sit unpinned."""
+    msgs = []
+    for path in sorted(set(shape) | set(STORE_STRUCTS)):
+        if path not in STORE_STRUCTS:
+            msgs.append("store shape path %r has no Go struct mapped in STORE_STRUCTS" % path)
+            continue
+        if path not in shape:
+            msgs.append("STORE_STRUCTS maps %r but costlib.LAUNCH_STORE_SHAPE does not declare it" % path)
+            continue
+        _, struct = STORE_STRUCTS[path]
+        tags = go_keys[path]
+        for key in sorted(shape[path]):
+            listed = KNOWN_STORE_DIFFERENCES.get((path, key))
+            hive_key = listed if listed is not None else key
+            if hive_key == key:
+                if listed is not None:
+                    msgs.append("store known difference (%r, %r) no longer differs; drop it from the "
+                                "KNOWN_*_DIFFERENCES list" % (path, key))
+                elif key not in tags:
+                    msgs.append("store key %r at %r is missing from hive's %s; hive renamed it — port the "
+                                "rename into scripts/costlib.py or record the divergence" % (key, path, struct))
+            elif hive_key not in tags:
+                msgs.append("store known difference (%r, %r) changed: hive no longer spells it %r in %s; "
+                            "update the KNOWN_*_DIFFERENCES list" % (path, key, hive_key, struct))
+    return msgs
+
+
+def compare_bundle_fields(fields, paths):
+    """Drift messages between convert-evidence.py's declared bundle fields
+    and hive's bundle schema: a field hive renamed must fail here instead
+    of silently skewing records by publication path."""
+    msgs = []
+    for field in sorted(fields):
+        listed = KNOWN_BUNDLE_DIFFERENCES.get(field)
+        hive_path = listed if listed is not None else field
+        if hive_path == field:
+            if listed is not None:
+                msgs.append("bundle known difference %r no longer differs; drop it from the "
+                            "KNOWN_*_DIFFERENCES list" % field)
+            elif field not in paths:
+                msgs.append("bundle field %r is not in hive's bundle schema; hive renamed it — port the "
+                            "rename into scripts/convert-evidence.py or record the divergence" % field)
+        elif hive_path not in paths:
+            msgs.append("bundle known difference %r changed: hive's schema no longer has %r; update the "
+                        "KNOWN_*_DIFFERENCES list" % (field, hive_path))
+    return msgs
+
+
+def _compare_refs(role, hive, got):
+    """Drift messages for one role's {ref: kind} against hive's, three-way
+    against KNOWN_COST_REF_DIFFERENCES like _compare_cases."""
+    msgs = []
+    refs = set(hive) | set(got) | {r for (ro, r) in KNOWN_COST_REF_DIFFERENCES if ro == role}
+    for ref in sorted(refs):
+        h, g = hive.get(ref), got.get(ref)
+        listed = KNOWN_COST_REF_DIFFERENCES.get((role, ref))
+        if h == g:
+            if listed is not None:
+                msgs.append("cost ref known difference ('%s', %r) no longer differs; drop it from the "
+                            "KNOWN_*_DIFFERENCES list" % (role, ref))
+            continue
+        if listed is None:
+            msgs.append("cost ref %s %r: hive kind=%r port kind=%r" % (role, ref, h, g))
+        elif listed != (h, g):
+            msgs.append("cost ref known difference ('%s', %r) changed: listed=%r now=%r; update the "
+                        "KNOWN_*_DIFFERENCES list" % (role, ref, listed, (h, g)))
+    return msgs
+
+
+def compare_cost_refs(case, kinds, cost_refs):
+    """Drift messages between hive's TestCostRefsSpellBothForms fixture and
+    convert-evidence.py's cost_refs: the launch-log ref spelling and kinds
+    (author: PR + closed issues as issue refs, both spellings; reviewer:
+    the PR as a pr ref)."""
+    repo, number, issue, want = case
+    author, reviewer = cost_refs(repo, number, {"issue_closures": [{"issue": issue}]})
+    got_author = dict((ref, kind) for ref, kind in author)
+    got_reviewer = dict((ref, kind) for ref, kind in reviewer)
+    want_reviewer = dict((ref, kinds["pr"]) for ref in want if ref.endswith("#%d" % number))
+    return (_compare_refs("author", want, got_author)
+            + _compare_refs("reviewer", want_reviewer, got_reviewer))
 
 
 def _compare_cases(kind, cases, run, known):
@@ -284,6 +524,11 @@ def main(argv=None):
     ap.add_argument("--modelfamily-test", help="read modelfamily_test.go from this path instead of fetching")
     ap.add_argument("--pricing-test", help="read pricing_test.go from this path instead of fetching")
     ap.add_argument("--convert", help="read convert.go from this path instead of fetching")
+    ap.add_argument("--convert-test", help="read convert_test.go from this path instead of fetching")
+    ap.add_argument("--bundle-schema", help="read the evidence bundle schema (v1.json) from this path instead of fetching")
+    for key, arg in sorted(STORE_PATH_ARGS.items()):
+        ap.add_argument("--" + arg.replace("_", "-"),
+                        help="read the launch-cost store %s source from this path instead of fetching" % key)
     args = ap.parse_args(argv)
 
     def source(url, path):
@@ -297,12 +542,24 @@ def main(argv=None):
         resolve_cases = parse_resolve_cases(modelfamily_src)
         canonical_cases = parse_canonical_cases(modelfamily_src)
         normalize_cases = parse_normalize_cases(source(PRICING_TEST_URL, args.pricing_test))
-        harnesses = parse_known_harnesses(source(CONVERT_URL, args.convert))
+        convert_src = source(CONVERT_URL, args.convert)
+        harnesses = parse_known_harnesses(convert_src)
+        cost_kinds = parse_cost_kinds(convert_src)
+        cost_ref_case = parse_cost_ref_cases(source(CONVERT_TEST_URL, args.convert_test))
+        bundle_paths = parse_bundle_paths(source(BUNDLE_SCHEMA_URL, args.bundle_schema))
+        store_srcs = dict((key, source(url, getattr(args, STORE_PATH_ARGS[key])))
+                          for key, url in STORE_SOURCE_URLS.items())
+        go_keys = dict((path, parse_go_struct_keys(store_srcs[src_key], struct))
+                       for path, (src_key, struct) in STORE_STRUCTS.items())
         enum, converter = load_harness_copies()
+        ce = load_converter()
         msgs = (compare_resolve(resolve_cases)
                 + compare_canonical(canonical_cases)
                 + compare_normalize(normalize_cases)
-                + compare_harnesses(harnesses, enum, converter))
+                + compare_harnesses(harnesses, enum, converter)
+                + compare_launch_store(costlib.LAUNCH_STORE_SHAPE, go_keys)
+                + compare_bundle_fields(ce.BUNDLE_FIELDS, bundle_paths)
+                + compare_cost_refs(cost_ref_case, cost_kinds, ce.cost_refs))
     except (OSError, ValueError) as e:
         print("::warning::hive ports drift check could not run: %s" % e)
         # 404/410 or unparseable sources need a human; anything else may pass tomorrow.
@@ -310,13 +567,17 @@ def main(argv=None):
             isinstance(e, urllib.error.HTTPError) and e.code in (404, 410))
         return 1 if args.fail or (args.fail_on_drift and permanent) else 0
     if not msgs:
-        print("hive ports match (%d resolver cases, %d canonical cases, %d normalizer cases, %d harnesses)"
-              % (len(resolve_cases), len(canonical_cases), len(normalize_cases), len(harnesses)))
+        print("hive ports match (%d resolver cases, %d canonical cases, %d normalizer cases, %d harnesses, "
+              "%d store keys, %d bundle fields, %d cost refs)"
+              % (len(resolve_cases), len(canonical_cases), len(normalize_cases), len(harnesses),
+                 sum(len(keys) for keys in costlib.LAUNCH_STORE_SHAPE.values()),
+                 len(ce.BUNDLE_FIELDS), len(cost_ref_case[3])))
         return 0
     for m in msgs:
         print("::warning::hive ports drift: %s" % m)
-    print("%d difference(s); port the hive change into scripts/modelid.py, scripts/costlib.py or the "
-          "harness lists, or record the divergence in the KNOWN_*_DIFFERENCES list" % len(msgs))
+    print("%d difference(s); port the hive change into scripts/modelid.py, scripts/costlib.py, "
+          "scripts/convert-evidence.py or the harness lists, or record the divergence in the "
+          "KNOWN_*_DIFFERENCES list" % len(msgs))
     return 1 if args.fail or args.fail_on_drift else 0
 
 

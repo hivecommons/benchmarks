@@ -81,6 +81,28 @@ class Pricing:
         return usd, exact
 
 
+# The sections and keys of the spoke's /data/launch-cost.json this module
+# reads — nothing more: hive renaming a key this repo ignores is not drift.
+# Top level is persistedLaunchCost in hive pkg/dashboard/collect/
+# launch_cost_collector.go; "snapshot" is LaunchCostResponse with
+# LaunchCostEntry rows (launch_cost.go); "daily_rollup[]" is
+# LaunchCostDailyRollup with LaunchCostRollupRef rows, "live_launches{}"
+# maps to launchCostLiveLaunch (launch_cost_rollup.go); "refs[]" is
+# tokens.LaunchRef (pkg/tokens/launch.go). check-hive-ports-drift.py pins
+# every key against those writer structs, and test_costlib.py pins its
+# fixture to this table, so the parsing, the fixture and hive's writer
+# cannot drift apart silently (#275).
+LAUNCH_STORE_SHAPE = {
+    "": ("snapshot", "daily_rollup", "live_launches"),
+    "snapshot": ("by_launch", "price_table_date"),
+    "snapshot.by_launch[]": ("refs", "input", "output", "cache_read", "cache_create"),
+    "daily_rollup[]": ("by_ref",),
+    "daily_rollup[].by_ref[]": ("ref", "kind", "launches", "share_usd"),
+    "live_launches{}": ("refs", "share_usd"),
+    "refs[]": ("ref", "kind"),
+}
+
+
 class LaunchCostIndex:
     """Per-ref spend from a spoke's /data/launch-cost.json.
 
@@ -104,6 +126,14 @@ class LaunchCostIndex:
         except (OSError, ValueError):
             return
         if not isinstance(store, dict):
+            return
+        if not any(section in store for section in LAUNCH_STORE_SHAPE[""]):
+            # A JSON object with none of the store's sections is not a store:
+            # hive owns the writer, so this means a renamed section. Loading
+            # it "successfully" would match no refs, report ok with every
+            # record imputed, and costed=0+0 would read like a hive without
+            # attribution data. Be loud instead: the #178 WARN fires and the
+            # summary says launch_cost=unloadable (#275).
             return
         snap = store.get("snapshot") or {}
         self.price_table_date = snap.get("price_table_date") or None

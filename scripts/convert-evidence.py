@@ -73,6 +73,35 @@ KIND_HINTS = [("doc", "docs"), ("sec", "security-fix"), ("ci", "ci-repair"), ("r
               ("dep", "dependency-update"), ("renovate", "dependency-update"), ("triage", "triage"),
               ("refactor", "refactor")]
 
+# The bundle fields (pkg/evidence.Bundle, schema v1) this converter reads, as
+# dotted paths; list items flatten to "verdicts[].model". A path read for
+# presence only (merged = bool(merge) or ...) is listed bare. Two hand-kept
+# copies pin this list so it cannot drift silently (#275):
+# check-hive-ports-drift.py resolves every path against hive's own bundle
+# schema (src/pkg/evidence/schema/v1.json), and test_convert_evidence.py
+# asserts its fixtures carry exactly these paths, so the parsing, the
+# fixtures and hive's schema stay tied together.
+BUNDLE_FIELDS = (
+    "author", "author.agent", "author.backend", "author.kind", "author.model",
+    "backfill", "backfill.closed_at", "backfill.state",
+    "ci", "ci.status",
+    "created_at",
+    "followed_up_by",
+    "head_sha",
+    "human_actions",
+    "issue_closures", "issue_closures[].issue", "issue_closures[].repo",
+    "issue_reopens",
+    "merge", "merge.at", "merge.method", "merge.opened_at",
+    "number",
+    "outcome", "outcome.closed_at", "outcome.merged_at", "outcome.state",
+    "policy", "policy.acmm_level",
+    "repo",
+    "reverted_by",
+    "sentinel",
+    "updated_at",
+    "verdicts", "verdicts[].backend", "verdicts[].confidence", "verdicts[].model", "verdicts[].verdict",
+)
+
 
 def hive_hash(hive_id: str) -> str:
     return hashlib.sha256((HASH_DOMAIN + hive_id).encode()).hexdigest()[:16]

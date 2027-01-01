@@ -199,6 +199,20 @@ class FillFleetMediansTest(unittest.TestCase):
         self.assertEqual(synth[0]["cost"]["usd_est"], 9.0)
 
 
+# A store carrying exactly the keys costlib.LAUNCH_STORE_SHAPE declares, so
+# the parsing (pinned to this fixture by LaunchCostIndexTest) and the
+# declaration (pinned to hive's writer by check-hive-ports-drift.py) cannot
+# drift apart (#275).
+STORE = {
+    "snapshot": {"price_table_date": "2026-01-01",
+                 "by_launch": [{"refs": [{"ref": 1}, {"ref": 2}], "input": 10, "output": 4,
+                                "cache_read": 6, "cache_create": 2}]},
+    "daily_rollup": [{"by_ref": [{"ref": 1, "kind": "pr", "share_usd": 1.5, "launches": 2}]}],
+    "live_launches": {"a": {"share_usd": 0.5, "refs": [{"ref": 1, "kind": "pr"}]},
+                      "b": {"share_usd": 0.0, "refs": [{"ref": 3, "kind": "issue"}]}},
+}
+
+
 class LaunchCostIndexTest(unittest.TestCase):
     def _index(self, store):
         d = tempfile.mkdtemp()
@@ -219,19 +233,68 @@ class LaunchCostIndexTest(unittest.TestCase):
             f.write("[]")  # valid JSON, not a store
         self.assertFalse(costlib.LaunchCostIndex(p).ok)
 
+    def test_store_with_no_known_section_is_unloadable(self):
+        # #275: a store whose sections were renamed parses fine, matches no
+        # refs and used to report ok with every record degraded to a
+        # fleet-median imputation. It must be loud instead, so the #178 WARN
+        # fires and the summary says launch_cost=unloadable.
+        for store in ({},  # truncated/empty object
+                      {"unrelated": {"by_launch": []}},
+                      {"snapshots": {}, "daily_rollups": [], "live": {}}):  # every section renamed
+            with self.subTest(store=store):
+                idx = self._index(store)
+                self.assertFalse(idx.ok)
+                self.assertEqual(idx.cost_for([(1, "pr")]), {"basis": "unknown"})
+
+    def test_any_known_section_loads(self):
+        # daily_rollup and live_launches are omitempty in hive's writer, so a
+        # fresh store may carry only the snapshot section.
+        idx = self._index({"snapshot": {"price_table_date": "2026-01-01"}})
+        self.assertTrue(idx.ok)
+        self.assertEqual(idx.price_table_date, "2026-01-01")
+
     def test_cost_for(self):
-        idx = self._index({
-            "snapshot": {"price_table_date": "2026-01-01", "by_launch": [{"refs": [{"ref": 1}, {"ref": 2}], "input": 10, "output": 4}]},
-            "daily_rollup": [{"by_ref": [{"ref": 1, "kind": "pr", "share_usd": 1.5, "launches": 2}]}],
-            "live_launches": {"a": {"share_usd": 0.5, "refs": [{"ref": 1, "kind": "pr"}]}, "b": {"share_usd": 0.0, "refs": [{"ref": 3, "kind": "issue"}]}},
-        })
+        idx = self._index(STORE)
         self.assertTrue(idx.ok)
         c = idx.cost_for([(1, "pr")])
         self.assertEqual((c["basis"], c["usd_est"], c["launches"]), ("tokens_x_pricing", 2.0, 3))
-        self.assertEqual((c["input_tokens"], c["output_tokens"], c["price_table_date"]), (5, 2, "2026-01-01"))
+        self.assertEqual((c["input_tokens"], c["output_tokens"], c["cache_read_tokens"], c["cache_write_tokens"],
+                          c["price_table_date"]), (5, 2, 3, 1, "2026-01-01"))
         self.assertEqual(idx.cost_for([(99, "pr")]), {"basis": "unknown"})
         # kicks recorded but $0 spend: left to the fleet median
         self.assertEqual(idx.cost_for([(3, "issue")]), {"basis": "unknown", "launches": 1})
+
+
+def store_shape(store):
+    """{path: keys} a fixture store's sections carry, in
+    costlib.LAUNCH_STORE_SHAPE's terms, so the fixture cannot drift from the
+    declared shape the nightly check pins to hive's writer."""
+    out = {"": set(store)}
+    snap = store.get("snapshot")
+    if isinstance(snap, dict):
+        out["snapshot"] = set(snap)
+        for launch in snap.get("by_launch") or []:
+            out.setdefault("snapshot.by_launch[]", set()).update(launch)
+            for r in launch.get("refs") or []:
+                out.setdefault("refs[]", set()).update(r)
+    for day in store.get("daily_rollup") or []:
+        out.setdefault("daily_rollup[]", set()).update(day)
+        for r in day.get("by_ref") or []:
+            out.setdefault("daily_rollup[].by_ref[]", set()).update(r)
+    for live in (store.get("live_launches") or {}).values():
+        out.setdefault("live_launches{}", set()).update(live)
+        for r in live.get("refs") or []:
+            out.setdefault("refs[]", set()).update(r)
+    return out
+
+
+class LaunchStoreShapeTest(unittest.TestCase):
+    def test_fixture_is_exactly_the_declared_shape(self):
+        # Both directions: a key the fixture carries but the declaration
+        # misses is as much drift as a declared key the fixture stopped
+        # exercising.
+        self.assertEqual(store_shape(STORE),
+                         {path: set(keys) for path, keys in costlib.LAUNCH_STORE_SHAPE.items()})
 
 
 if __name__ == "__main__":

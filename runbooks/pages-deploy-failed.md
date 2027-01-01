@@ -89,11 +89,16 @@ Nine issues can open on their own. Each links the run that opened it:
   [Sync the price table](#sync-the-price-table).
 - `benchmarks: the model-id and harness ports have drifted from hive`: the
   nightly scheduled run found the Python ports of hive's Go logic —
-  `scripts/modelid.py`, `scripts/costlib.py` and the harness-id lists — out
-  of step with hive's own test tables (`alert-on-hive-ports-drift`). The site
+  `scripts/modelid.py`, `scripts/costlib.py` and the harness-id lists — or
+  the hand-parsed hive data contracts — the evidence-bundle fields, the
+  launch-cost store shape and the cost-ref spelling in
+  `scripts/convert-evidence.py` and `scripts/costlib.py` — out
+  of step with hive's own test tables, bundle schema and store writer
+  (`alert-on-hive-ports-drift`). The site
   still deployed, but a changed folding rule can split or fold a model's rows
-  wrong, and a harness new in hive is missing here until the ports are
-  synced. Go to [Re-sync the hive ports](#re-sync-the-hive-ports).
+  wrong, a harness new in hive is missing here, and a renamed bundle field or
+  store key silently skews or degrades the published records until the ports
+  are synced. Go to [Re-sync the hive ports](#re-sync-the-hive-ports).
 - `benchmarks: live-verify run failed`: a scheduled `live-verify` run failed
   outside its `continue-on-error` verification steps — the checkout, or the
   `report` step that opens the issues above (`alert-on-failure`; scheduled
@@ -300,7 +305,7 @@ because that commit usually holds the cause.
 | `Unit tests` or `Site unit tests` | A code change broke a test, or dropped `scripts/` below the 90% coverage floor or `site/app.js` below the 90% line-coverage floor (the step log names the missing lines). Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
 | `Guard against temp artifacts` | A build step left an untracked file in the tree. | The step prints the paths. |
 | `Pricing drift check` (`::warning::` lines; the step never fails the run) | hive changed `pkg/tokens/pricing.go` and `schema/pricing.json` was not synced. On nightly runs this opens the pricing-drift issue. | `python3 scripts/check-pricing-drift.py` lists the changed rows. Go to [Sync the price table](#sync-the-price-table). |
-| `Hive ports drift check` (`::warning::` lines; the step never fails the run) | hive changed its model-id resolver, model normalizer or harness list and the Python ports in `scripts/` were not synced. On nightly runs this opens the hive-ports-drift issue. | `python3 scripts/check-hive-ports-drift.py` lists the mismatching cases. Go to [Re-sync the hive ports](#re-sync-the-hive-ports). |
+| `Hive ports drift check` (`::warning::` lines; the step never fails the run) | hive changed its model-id resolver, model normalizer, harness list, evidence-bundle fields, launch-cost store shape or cost-ref spelling and the Python ports in `scripts/` were not synced. On nightly runs this opens the hive-ports-drift issue. | `python3 scripts/check-hive-ports-drift.py` lists the mismatching cases. Go to [Re-sync the hive ports](#re-sync-the-hive-ports). |
 | `deploy` (with `build` green) | GitHub Pages or Actions side, or the `github-pages` environment settings. | Check <https://www.githubstatus.com/>, then re-run the job. |
 
 Reproduce the build locally, the same way CI runs it (CI uses Python 3.12; the pinned
@@ -379,18 +384,21 @@ issue. The site is up; only the cost figures use old rates.
 ### Re-sync the hive ports
 
 Use this for the `benchmarks: the model-id and harness ports have drifted
-from hive` issue. The site is up; only the ports of hive's Go logic in this
-repository are stale.
+from hive` issue. The site is up; only the ports of hive's Go logic and the
+hive-owned data contracts this repository hand-parses are stale.
 
 1. List the differences: `python3 scripts/check-hive-ports-drift.py`. It
    fetches hive's own Go test tables (`modelfamily_test.go`,
-   `pricing_test.go`) and harness list (`convert.go`), replays every case
-   through `scripts/modelid.py` and `scripts/costlib.py`, and diffs the
-   harness ids against `schema/result.schema.json` and
-   `scripts/convert-evidence.py`. If it prints `hive ports drift check could
-   not run` instead, the issue is not about the ports: a source file moved
-   (HTTP 404 or 410) or its test tables can no longer be parsed. Fix the URL
-   or the parser in the script.
+   `pricing_test.go`), harness list and cost-kind constants (`convert.go`),
+   cost-ref spelling fixture (`convert_test.go`), evidence-bundle field
+   schema (`src/pkg/evidence/schema/v1.json`) and launch-cost store writer
+   structs (`pkg/dashboard/collect/launch_cost*.go`, `pkg/tokens/launch.go`),
+   replays every case through `scripts/modelid.py`, `scripts/costlib.py` and
+   `scripts/convert-evidence.py`, and diffs the harness ids against
+   `schema/result.schema.json` and `scripts/convert-evidence.py`. If it
+   prints `hive ports drift check could not run` instead, the issue is not
+   about the ports: a source file moved (HTTP 404 or 410) or its test tables
+   can no longer be parsed. Fix the URL or the parser in the script.
 2. For a harness difference, add the new harness id to the schema enum, the
    `HARNESSES` set in `scripts/convert-evidence.py`, `HIVE_HARNESSES` in
    `scripts/test_harnesses_agree.py` and `HARNESS_LABELS` in `site/app.js`;
@@ -401,9 +409,22 @@ repository are stale.
    legitimately diverges, record the case in `KNOWN_RESOLVE_DIFFERENCES`,
    `KNOWN_CANONICAL_DIFFERENCES` or `KNOWN_NORMALIZE_DIFFERENCES` in `scripts/check-hive-ports-drift.py`
    instead, with the reason, as the existing entries do.
-4. Check: `python3 scripts/check-hive-ports-drift.py --fail` exits 0, and
+4. For an evidence-bundle field difference, port the renamed field into
+   `scripts/convert-evidence.py` and its `BUNDLE_FIELDS` list, and pin it in
+   `scripts/test_convert_evidence.py` (the fixtures there carry exactly the
+   declared paths). For a launch-cost store difference, port the renamed
+   section or key into `scripts/costlib.py` and its `LAUNCH_STORE_SHAPE`
+   table, and pin it in `scripts/test_costlib.py`. For a cost-ref spelling
+   or kind difference, port it into `cost_refs` in
+   `scripts/convert-evidence.py` and pin it in `scripts/test_convert_evidence.py`.
+   Where a divergence is deliberate, record it in `KNOWN_BUNDLE_DIFFERENCES`,
+   `KNOWN_STORE_DIFFERENCES` or `KNOWN_COST_REF_DIFFERENCES` in
+   `scripts/check-hive-ports-drift.py` instead, with the reason, as the
+   existing entries do — the lists fail the check the moment a recorded
+   divergence no longer holds.
+5. Check: `python3 scripts/check-hive-ports-drift.py --fail` exits 0, and
    `python3 -m unittest discover -s scripts -p 'test_*.py'` passes.
-5. Open one PR; close the issue when it merges (see
+6. Open one PR; close the issue when it merges (see
    [After the incident](#after-the-incident)).
 
 ## Rollback

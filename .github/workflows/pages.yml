@@ -54,7 +54,10 @@ jobs:
         run: python3 scripts/check-pricing-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
       - name: Hive ports drift check (alerts on nightly runs only)
         # The Python ports of hive's model-id resolver, model normalizer and
-        # harness list (#183); same warn/fail shape as the pricing check.
+        # harness list (#183), plus the hand-parsed hive data contracts the
+        # logic-port gate missed: evidence-bundle fields, launch-cost store
+        # shape and cost-ref spelling (#275); same warn/fail shape as the
+        # pricing check.
         id: hive_ports
         continue-on-error: true
         run: python3 scripts/check-hive-ports-drift.py ${{ github.event_name == 'schedule' && '--fail-on-drift' || '' }}
@@ -220,7 +223,7 @@ jobs:
             | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
           if [ -z "$existing" ]; then
             gh issue create --title "$title" \
-              --body "The nightly hive-ports drift check found differences ($RUN_URL, step Hive ports drift check). scripts/modelid.py, scripts/costlib.py or the harness lists no longer match hive's Go test tables, so model rows can split or fold wrong and a new hive harness is missing here. Follow runbooks/pages-deploy-failed.md (Re-sync the hive ports)."
+              --body "The nightly hive-ports drift check found differences ($RUN_URL, step Hive ports drift check). scripts/modelid.py, scripts/costlib.py, scripts/convert-evidence.py, the harness lists, the evidence-bundle field list (BUNDLE_FIELDS), the launch-cost store shape (LAUNCH_STORE_SHAPE) or the cost-ref spelling no longer match hive's Go test tables, bundle schema and store writer, so model rows can split or fold wrong, a new hive harness is missing here, and a renamed bundle field or store key silently skews or degrades published records. Follow runbooks/pages-deploy-failed.md (Re-sync the hive ports)."
           else
             gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
           fi
