@@ -25,7 +25,10 @@ run opens when the monitor itself breaks, the
 nightly run opens when `schema/pricing.json` no longer matches hive's price
 table, and the `benchmarks: the model-id and harness ports have drifted from
 hive` issue that the nightly run opens when the Python ports of hive's Go logic
-in `scripts/` no longer match hive's own test tables.
+in `scripts/` no longer match hive's own test tables, or the hive-owned data
+contracts they hand-parse — the evidence-bundle fields, the launch-cost store
+shape and the cost-ref spelling — no longer match hive's bundle schema and
+store writer structs.
 
 ## Claims test
 

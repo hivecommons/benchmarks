@@ -277,13 +277,22 @@ def parse_bundle_paths(schema_src):
     return out
 
 
+_CONVERTER = None
+
+
 def load_converter():
     """convert-evidence.py as a module: the repo-side copy of the bundle
-    conversion (BUNDLE_FIELDS, cost_refs) this check diffs against hive's."""
-    spec = importlib.util.spec_from_file_location("check_ports_convert_evidence", CONVERTER_PATH)
-    ce = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ce)
-    return ce
+    conversion (BUNDLE_FIELDS, cost_refs) this check diffs against hive's.
+    Executed once and cached — the module only defines constants and
+    functions, and a run needs it twice (the harness list, then the bundle
+    and cost-ref contracts)."""
+    global _CONVERTER
+    if _CONVERTER is None:
+        spec = importlib.util.spec_from_file_location("check_ports_convert_evidence", CONVERTER_PATH)
+        ce = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ce)
+        _CONVERTER = ce
+    return _CONVERTER
 
 
 def load_harness_copies():
@@ -378,19 +387,32 @@ def compare_launch_store(shape, go_keys):
     """Drift messages between costlib's declared store shape and the Go
     structs that write the store. Every key the index reads must still be
     spelled the same in its writer struct; the mapping itself is checked
-    both ways so a new shape path cannot sit unpinned."""
+    both ways so a new shape path cannot sit unpinned. The listed
+    differences are folded into the iterated paths and keys (as
+    _compare_refs folds its known refs), so an entry whose repo-side path
+    or key was removed from the declaration is still flagged as no longer
+    differing instead of rotting unseen."""
     msgs = []
-    for path in sorted(set(shape) | set(STORE_STRUCTS)):
-        if path not in STORE_STRUCTS:
-            msgs.append("store shape path %r has no Go struct mapped in STORE_STRUCTS" % path)
-            continue
-        if path not in shape:
-            msgs.append("STORE_STRUCTS maps %r but costlib.LAUNCH_STORE_SHAPE does not declare it" % path)
+    for path in sorted(set(shape) | set(STORE_STRUCTS) | {p for (p, _k) in KNOWN_STORE_DIFFERENCES}):
+        if path not in STORE_STRUCTS or path not in shape:
+            if path in shape:
+                msgs.append("store shape path %r has no Go struct mapped in STORE_STRUCTS" % path)
+            if path in STORE_STRUCTS:
+                msgs.append("STORE_STRUCTS maps %r but costlib.LAUNCH_STORE_SHAPE does not declare it" % path)
+            msgs.extend("store known difference (%r, %r) no longer differs; drop it from the "
+                        "KNOWN_*_DIFFERENCES list" % (path, key)
+                        for key in sorted(k for (p, k) in KNOWN_STORE_DIFFERENCES if p == path))
             continue
         _, struct = STORE_STRUCTS[path]
         tags = go_keys[path]
-        for key in sorted(shape[path]):
+        for key in sorted(set(shape[path]) | {k for (p, k) in KNOWN_STORE_DIFFERENCES if p == path}):
             listed = KNOWN_STORE_DIFFERENCES.get((path, key))
+            if key not in shape[path]:
+                # Only a listed key lands here: its repo-side declaration was
+                # removed, so the recorded difference no longer exists.
+                msgs.append("store known difference (%r, %r) no longer differs; drop it from the "
+                            "KNOWN_*_DIFFERENCES list" % (path, key))
+                continue
             hive_key = listed if listed is not None else key
             if hive_key == key:
                 if listed is not None:
@@ -408,10 +430,19 @@ def compare_launch_store(shape, go_keys):
 def compare_bundle_fields(fields, paths):
     """Drift messages between convert-evidence.py's declared bundle fields
     and hive's bundle schema: a field hive renamed must fail here instead
-    of silently skewing records by publication path."""
+    of silently skewing records by publication path. The listed
+    differences are folded into the iterated fields (as _compare_refs folds
+    its known refs), so an entry whose repo-side field was removed from
+    the declaration is still flagged as no longer differing."""
     msgs = []
-    for field in sorted(fields):
+    for field in sorted(set(fields) | set(KNOWN_BUNDLE_DIFFERENCES)):
         listed = KNOWN_BUNDLE_DIFFERENCES.get(field)
+        if field not in fields:
+            # Only a listed field lands here: its repo-side declaration was
+            # removed, so the recorded difference no longer exists.
+            msgs.append("bundle known difference %r no longer differs; drop it from the "
+                        "KNOWN_*_DIFFERENCES list" % field)
+            continue
         hive_path = listed if listed is not None else field
         if hive_path == field:
             if listed is not None:

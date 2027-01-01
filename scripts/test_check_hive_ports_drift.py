@@ -537,6 +537,21 @@ class CompareLaunchStoreTest(unittest.TestCase):
             msgs = "\n".join(chp.compare_launch_store(costlib.LAUNCH_STORE_SHAPE, store_keys()))
         self.assertIn("store known difference ('daily_rollup[].by_ref[]', 'share_usd') no longer differs", msgs)
 
+    def test_stale_known_difference_for_undeclared_key_is_drift(self):
+        # A listed divergence whose repo-side key was removed from
+        # LAUNCH_STORE_SHAPE no longer differs either; the listed keys are
+        # folded into the iterated universe so it cannot rot unseen.
+        with mock.patch.object(chp, "KNOWN_STORE_DIFFERENCES",
+                               {("daily_rollup[].by_ref[]", "gone_key"): "share"}):
+            msgs = "\n".join(chp.compare_launch_store(costlib.LAUNCH_STORE_SHAPE, store_keys()))
+        self.assertIn("store known difference ('daily_rollup[].by_ref[]', 'gone_key') no longer differs", msgs)
+
+    def test_stale_known_difference_for_undeclared_path_is_drift(self):
+        # Same for a whole path costlib stopped declaring.
+        with mock.patch.object(chp, "KNOWN_STORE_DIFFERENCES", {("gone_path", "ref"): "ref"}):
+            msgs = "\n".join(chp.compare_launch_store(costlib.LAUNCH_STORE_SHAPE, store_keys()))
+        self.assertIn("store known difference ('gone_path', 'ref') no longer differs", msgs)
+
     def test_listed_difference_holds(self):
         src = LAUNCH_ROLLUP.replace('ShareUSD float64 `json:"share_usd"`', 'ShareUSD float64 `json:"share"`')
         with mock.patch.object(chp, "KNOWN_STORE_DIFFERENCES",
@@ -569,6 +584,15 @@ class CompareBundleFieldsTest(unittest.TestCase):
         with mock.patch.object(chp, "KNOWN_BUNDLE_DIFFERENCES", {"merge.at": "merge.at"}):
             msgs = "\n".join(chp.compare_bundle_fields(chp.load_converter().BUNDLE_FIELDS, paths))
         self.assertIn("bundle known difference 'merge.at' no longer differs", msgs)
+
+    def test_stale_known_difference_for_undeclared_field_is_drift(self):
+        # A listed divergence whose repo-side field was removed from
+        # BUNDLE_FIELDS no longer differs either; the listed fields are
+        # folded into the iterated universe so it cannot rot unseen.
+        paths = chp.parse_bundle_paths(json.dumps(BUNDLE_SCHEMA))
+        with mock.patch.object(chp, "KNOWN_BUNDLE_DIFFERENCES", {"merge.gone": "merge.at"}):
+            msgs = "\n".join(chp.compare_bundle_fields(chp.load_converter().BUNDLE_FIELDS, paths))
+        self.assertIn("bundle known difference 'merge.gone' no longer differs", msgs)
 
     def test_listed_difference_holds_and_changed_fails(self):
         # hive renames merge.at to merge.merged_time and the port has not
@@ -643,6 +667,13 @@ class PortsMatchRepoTest(unittest.TestCase):
         enum, converter = chp.load_harness_copies()
         self.assertEqual(enum, converter)
         self.assertIn("claude", enum)
+
+    def test_load_converter_runs_the_script_once(self):
+        # main() needs the module twice (the harness list, then the bundle
+        # and cost-ref contracts); the load is cached, so repeated calls
+        # return the same module instead of re-executing the script.
+        with mock.patch.object(chp, "_CONVERTER", None):
+            self.assertIs(chp.load_converter(), chp.load_converter())
 
     def test_store_shape_is_fully_mapped(self):
         # Every section costlib declares has a Go struct to be pinned against,

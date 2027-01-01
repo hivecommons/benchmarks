@@ -187,6 +187,20 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("launch-cost store shape (LAUNCH_STORE_SHAPE)", alert)
         self.assertIn("cost-ref spelling", alert)
 
+    def test_runbooks_readme_ports_drift_bullet_names_the_data_contracts(self):
+        # The index summary must not understate the gate: the drift classes
+        # are logic ports and the three hand-parsed data contracts, so a
+        # reader scanning the index knows a bundle-field or store-shape
+        # difference opens the same issue.
+        readme = read(RUNBOOKS_README)
+        seg = readme.split("`benchmarks: the model-id and harness ports have drifted from", 1)[1]
+        flat = " ".join(seg.split())
+        for phrase in ("Python ports of hive's Go logic", "hive's own test tables",
+                       "hive-owned data contracts", "evidence-bundle fields",
+                       "launch-cost store shape", "cost-ref spelling",
+                       "hive's bundle schema and store writer structs"):
+            self.assertIn(phrase, flat, phrase)
+
     def test_schedules_are_hourly_and_nightly(self):
         # The runbook calls live-verify "hourly" and the pages rebuild "nightly".
         lv = re.findall(r"cron: '([^']+)'", "\n".join(self.live_lines))
