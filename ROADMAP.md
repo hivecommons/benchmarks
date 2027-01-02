@@ -8,13 +8,40 @@ measured and how is in [METHODOLOGY.md](METHODOLOGY.md); how to publish is in
 
 ## Now: operations
 
-The site and the pipeline work; what is in flight is operations and CI hygiene:
+The site and the pipeline work; what is in flight is operations and CI hygiene.
+Landed: the CI PyPI build dependencies are pinned (#193, #196), hives the hub
+knows about that never published a record are surfaced (#199, #204), and the
+pricing-drift alert runbook link (#198) landed in #203.
 
-- Pin the CI PyPI build dependencies (#193, #196).
-- Surface hives the hub knows about that have never published a record, so a
-  broken-from-day-one export is not silent (#199, #204).
+### Retire the manual backfill
 
-The pricing-drift alert runbook link (#198) landed in #203.
+`scripts/backfill-from-cluster.sh` (with its converter
+`scripts/convert-evidence.py`) was the stopgap until the hub publisher
+(hivecommons/hive#17716) shipped. It has shipped: the hub App
+(`hivecommons-hive[bot]`) made its first `data/fleet/` commit on 2026-11-11,
+and every commit to `data/fleet/` since then is the hub App's — the last
+commit by anyone else was the manual import of 2026-11-11 (plus one
+hand-removed duplicate record on 2026-11-23). So the answer to "how many hives
+still depend on the backfill" is **zero** of the 29 hives that ever
+published, and it is checkable by anyone:
+
+    git log --format='%an' --since=<date> -- data/fleet | sort | uniq -c
+
+Decision (#282, 2027-01-02): **retire it**, not keep it as a second operated
+ingestion path.
+
+- **Retirement condition:** 8 consecutive weeks with no commit to
+  `data/fleet/` by anyone other than the hub App (the command above), and no
+  open issue that needs a hive re-published from its cluster. Counting from
+  2026-11-11, that is met on 2027-01-06. The pull request that then deletes
+  the script, its tests and the runbook sections that describe it is the last
+  piece of work on it.
+- **Until then:** changes to the script are limited to security and
+  correctness fixes. Timeouts, new flags, new summary fields and the like are
+  not taken; an issue asking for one is closed with a pointer here.
+- **If a hive needs it again** (a spoke that cannot reach the hub), reopen
+  this item with the hive's hash and restart the 8-week clock, rather than
+  hardening the script in place.
 
 ## Next
 

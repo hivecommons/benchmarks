@@ -182,8 +182,10 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   `benchmarks.publish: true`, no `benchmarks.last_error` and zero records
   from `/api/benchmarks/export?since=<watermark_at>` mean idle.
   Rule out a local cause first: if the silent hive's records arrive through
-  the manual backfill (`scripts/backfill-from-cluster.sh`, the stopgap until
-  the hub publisher ships) rather than its own spoke publisher, a failed
+  the manual backfill (`scripts/backfill-from-cluster.sh`, a recovery path
+  being retired, see ROADMAP.md; no hive has depended on it since the hub
+  publisher's first commit on 2026-11-11, so check `git log -- data/fleet/<hash>`
+  for a non-App commit first) rather than its own spoke publisher, a failed
   scrape on the operator's machine looks identical to a silent hive. That
   script records a per-namespace outcome, prints a summary, and exits nonzero
   in six cases. A namespace with `benchmarks.publish: false` instead reports

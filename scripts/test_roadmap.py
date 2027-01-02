@@ -16,10 +16,26 @@ class RoadmapTest(unittest.TestCase):
         # A prospective publisher must be able to find the direction from the front door.
         self.assertIn("](ROADMAP.md)", read("README.md"))
 
-    def test_roadmap_tracks_in_flight_operations_issues(self):
+    def test_roadmap_records_landed_operations_issues(self):
         text = read("ROADMAP.md")
         for n in (193, 196, 199, 204):
             self.assertIn("#%d" % n, text, n)
+
+    def test_roadmap_records_backfill_retirement(self):
+        # #282: the backfill stopgap has a recorded end state, a measurable
+        # retirement condition and a scope limit, and the README no longer
+        # promises it is needed "until that ships to every hive".
+        text = read("ROADMAP.md")
+        self.assertIn("### Retire the manual backfill", text)
+        self.assertIn("Decision (#282", text)
+        self.assertIn("8 consecutive weeks", text)
+        self.assertIn("security and\n  correctness fixes", text)
+        self.assertIn("git log --format='%an' --since=<date> -- data/fleet", text)
+        readme = read("README.md")
+        self.assertNotIn("Until that ships to every hive", readme)
+        self.assertIn("Retire the manual backfill", readme)
+        self.assertNotIn("the stopgap until\n  the hub publisher ships",
+                         read("runbooks", "pages-deploy-failed.md"))
 
     def test_roadmap_documents_producer_path(self):
         # The non-Hive producer path names the minimum record, the validation
