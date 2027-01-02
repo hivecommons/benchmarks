@@ -19,9 +19,9 @@ pricing-drift alert runbook link (#198) landed in #203.
 `scripts/convert-evidence.py`) was the stopgap until the hub publisher
 (hivecommons/hive#17716) shipped. It has shipped: the hub App
 (`hivecommons-hive[bot]`) made its first `data/fleet/` commit on 2026-11-11,
-and the only commits by anyone else since then are the manual import of that
-day and one hand-removed duplicate record on 2026-11-23 — the last commit by
-anyone other than the hub App. So the answer to "how many hives
+and the only commits by anyone else since then are three: the manual import
+and the cost commit of that same day, and one hand-removed duplicate record on
+2026-11-23 — the last commit by anyone other than the hub App. So the answer to "how many hives
 still depend on the backfill" is **zero** of the 29 hives that ever
 published, and it is checkable by anyone:
 

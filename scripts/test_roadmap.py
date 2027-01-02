@@ -46,6 +46,16 @@ class RoadmapTest(unittest.TestCase):
         # hive it is covered by the backfill.
         self.assertNotIn("covered by `scripts/backfill-from-cluster.sh`",
                          read("data", "README.md"))
+        # ...and the script's own header, which an operator reads first.
+        header = read("scripts", "backfill-from-cluster.sh").split("\n\n", 1)[0]
+        self.assertNotIn("Stopgap until the hub publisher ships", header)
+        self.assertIn("Retire the manual backfill", header)
+        # The takedown runbook's backfill step says it is inapplicable today,
+        # like its sibling in the pages runbook.
+        for doc in (("runbooks", "data-takedown.md"),
+                    ("runbooks", "pages-deploy-failed.md")):
+            flat = " ".join(read(*doc).split())
+            self.assertIn("commit since 2026-11-23 is the hub App's", flat, doc)
 
     def test_roadmap_documents_producer_path(self):
         # The non-Hive producer path names the minimum record, the validation

@@ -55,7 +55,12 @@ request merges), and the hub merges them into the month file by record id.
    `opted-out` for a full takedown, or `repo-consent=withheld` for a name-only
    remedy. An older backfill copy ignores both settings: until the operator can
    update it, do not run it against a context containing the affected hive.
-   Suspend a scheduled backfill if necessary.
+   Suspend a scheduled backfill if necessary. Every `data/fleet/` commit since
+   2026-11-23 is the hub App's, so no hive's records arrive that way today and
+   this step usually has nothing to stop: confirm it for the affected hive with
+   `git log -1 --format='%an' -- data/fleet/<hash>` (`hivecommons-hive[bot]`
+   means the hub carries it). The script is being retired (see ROADMAP.md,
+   "Retire the manual backfill").
 
 Do not edit the hub copy until step 3 is done for every affected hive. For a
 backfill-published hive, step 4 must also be done before removing records here.

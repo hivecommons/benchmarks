@@ -184,14 +184,8 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   Rule out a local cause first: if the silent hive's records arrive through
   the manual backfill (`scripts/backfill-from-cluster.sh`, a recovery path
   being retired, see ROADMAP.md) rather than its own spoke publisher, a failed
-  scrape on the operator's machine looks identical to a silent hive. Every
-  `data/fleet/` commit since 2026-11-23 is the hub App's, so no hive's records
-  arrive that way today. To check one hive, look at the author of its newest
-  record commit, `git log -1 --format='%an' -- data/fleet/<hash>`:
-  `hivecommons-hive[bot]` means the hub carries it (a person's name earlier
-  in the history may just be the 2026-11-11 import or the 2026-11-23
-  duplicate removal). That
-  script records a per-namespace outcome, prints a summary, and exits nonzero
+  scrape on the operator's machine looks identical to a silent hive. The
+  backfill script records a per-namespace outcome, prints a summary, and exits nonzero
   in six cases. A namespace with `benchmarks.publish: false` instead reports
   `opted-out` and succeeds without converting or changing existing records;
   `benchmarks.repo_consent: false` reports `repo-consent=withheld`. The failure
@@ -231,7 +225,14 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   own `failed` outcomes — so on a slow link a namespace the bounds failed
   reads in the summary like a broken pod: raise that bound for the run
   before blaming the hive. Re-run it
-  and read its summary before investigating the hive itself. The data cannot say why a hive
+  and read its summary before investigating the hive itself. Every
+  `data/fleet/` commit since 2026-11-23 is the hub App's, so no hive's records
+  arrive through the backfill today. To check one hive, look at the author of
+  its newest record commit, `git log -1 --format='%an' -- data/fleet/<hash>`:
+  `hivecommons-hive[bot]` means the hub carries it. A person's name earlier in
+  the history may just be one of the three non-App commits: the 2026-11-11
+  import, the 2026-11-11 cost commit or the 2026-11-23 duplicate removal.
+  The data cannot say why a hive
   went quiet, but it narrows the cause before you ask. The `--per-hive` output
   names each silent hive's recently worked
   repos (from its consented records), which gives an org member a handle
