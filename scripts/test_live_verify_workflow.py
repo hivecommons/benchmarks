@@ -129,6 +129,10 @@ class LiveVerifyWorkflowTest(unittest.TestCase):
         self.assertIn("gh issue create", "\n".join(alert))
         self.assertIn("gh issue comment", "\n".join(alert),
                       "a repeat failure must comment on the open issue, not open a duplicate")
+        body = [l for l in alert if l.startswith('--body "The live-verify run itself failed')]
+        self.assertEqual(len(body), 1)
+        for job in ("the report step", "the recover job"):
+            self.assertIn(job, body[0], "the issue body must name every watched job (#280)")
 
     def test_recover_closes_alerts_only_after_passing_checks(self):
         # An alert left open suppresses the next outage's issue.

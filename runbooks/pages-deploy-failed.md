@@ -103,9 +103,11 @@ Nine issues can open on their own. Each links the run that opened it:
   outside its `continue-on-error` verification steps — the checkout, the
   `report` step that opens the issues above, or the `recover` job that closes
   them (`alert-on-failure`; scheduled
-  runs only). While the run is red the monitor is dark, so the issues above
-  are not being opened either: check the site manually with the curl below,
-  then open the linked run
+  runs only). If the checkout or `report` failed, the monitor is dark, so the
+  issues above are not being opened either: check the site manually with the
+  curl below. If only `recover` failed, the site verified, but an issue above
+  may be left open: close it by hand once the site checks pass. Then open the
+  linked run
   (`gh run view <run-id> --repo hivecommons/benchmarks --log-failed`) and fix
   the failing step.
 
