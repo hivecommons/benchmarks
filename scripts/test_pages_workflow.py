@@ -277,15 +277,16 @@ class PagesWorkflowTest(unittest.TestCase):
         # alert-on-* or recover-* sibling: the run went red, no issue opened
         # and nobody was told. The watcher must need every other alert and
         # recover job, so a new one added without being listed here stays dark
-        # and fails this test. The two jobs this test adds cannot watch each
-        # other (a needs cycle), and a failed recover-alert-failure leaves an
-        # issue visibly open rather than dark, so both are exempt.
+        # and fails this test. recover-alert-failure is watched too (#280): a
+        # red close job leaves its issue open but nothing marks the run, so
+        # the watcher must comment on it. Only the watcher itself is exempt
+        # (a job cannot need itself, a needs cycle).
         alert = self.job("alert-on-alert-failure")
         m = re.search(r"needs: \[([^\]]+)\]", "\n".join(alert))
         self.assertIsNotNone(m, "the watcher must list its needs in flow style")
         watched = [j.strip() for j in m.group(1).split(",")]
         expected = [j for j in self.job_ids()
-                    if j not in ("alert-on-alert-failure", "recover-alert-failure")
+                    if j != "alert-on-alert-failure"
                     and (j.startswith("alert-") or j.startswith("recover-"))]
         self.assertEqual(sorted(watched), sorted(expected))
         cond = [l for l in alert if l.startswith("if:")]
@@ -307,10 +308,11 @@ class PagesWorkflowTest(unittest.TestCase):
         # scheduled run: eight of the watched jobs are nightly-only, so on a
         # `main` push run they are skipped, not proven healthy, and letting a
         # push run close the issue would hide a persistent nightly failure
-        # behind "Recovered" comments. It needs the watcher's jobs plus
-        # `build` and `deploy` (a nightly run that failed in the deploy path
-        # proves nothing about the alert jobs it skipped), and a cancelled
-        # run proves nothing either.
+        # behind "Recovered" comments. It needs the watcher's jobs (except
+        # itself — a job cannot need itself, a needs cycle) plus `build` and
+        # `deploy` (a nightly run that failed in the deploy path proves
+        # nothing about the alert jobs it skipped), and a cancelled run
+        # proves nothing either.
         watcher = self.job("alert-on-alert-failure")
         recover = self.job("recover-alert-failure")
         w = re.search(r"needs: \[([^\]]+)\]", "\n".join(watcher))
@@ -319,7 +321,10 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIsNotNone(r, "the recover job must list its needs in flow style")
         watched = [j.strip() for j in w.group(1).split(",")]
         recovering = [j.strip() for j in r.group(1).split(",")]
-        self.assertEqual(sorted(recovering), sorted(watched + ["build", "deploy"]))
+        self.assertEqual(
+            sorted(recovering),
+            sorted([j for j in watched if j != "recover-alert-failure"]
+                   + ["build", "deploy"]))
         cond = [l for l in recover if l.startswith("if:")]
         self.assertEqual(len(cond), 1)
         self.assertIn("always()", cond[0])

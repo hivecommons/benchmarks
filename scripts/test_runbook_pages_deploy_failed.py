@@ -163,6 +163,30 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
                       " ".join(self.after.split()))
         self.assertIn("(`recover-alert-failure`)", self.after)
 
+    def test_watchers_need_every_job_the_detect_text_names(self):
+        # #280: the Detect text promises an issue for a red alert-on-* or
+        # recover-* job (pages) and for a red report or recover job
+        # (live-verify), so each watcher's `needs` must list exactly those jobs.
+        def needs_of(lines, name):
+            for line in job_body(lines, name):
+                if line.startswith("needs:"):
+                    return set(re.findall(r"[\w-]+", line[len("needs:"):]))
+            self.fail("no needs: in " + name)
+
+        pages_watched = needs_of(self.pages_lines, "alert-on-alert-failure")
+        expected = {n for n in job_names(self.pages_lines)
+                    if n.startswith(("alert-on-", "recover"))}
+        expected -= {"alert-on-alert-failure"}
+        self.assertEqual(pages_watched, expected)
+        self.assertIn("recover-alert-failure", pages_watched)
+        live_watched = needs_of(self.live_lines, "alert-on-failure")
+        self.assertEqual(live_watched, {"verify", "report", "recover"})
+        live_if = [l for l in job_body(self.live_lines, "alert-on-failure")
+                   if l.startswith("if:")][0]
+        self.assertIn("always() && contains(needs.*.result, 'failure')", live_if)
+        live = " ".join(dict(self.detect_bullets())["benchmarks: live-verify run failed"].split())
+        self.assertIn("or the `recover` job that closes them", live)
+
     def test_live_verify_closes_its_own_two(self):
         closed = set(re.findall(r'close_issue "([^"]+)"', "\n".join(self.live_lines)))
         self.assertEqual(closed, {"benchmarks: live-verify run failed",

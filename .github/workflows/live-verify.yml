@@ -128,8 +128,11 @@ jobs:
     # The monitor's own failure path, mirroring pages.yml: a red scheduled run
     # (a failed verify step outside the continue-on-error checks, or a failed
     # report step) must raise an issue, or the monitor goes dark silently.
-    if: failure() && github.event_name == 'schedule'
-    needs: [verify, report]
+    # `recover` is a sibling, so it is a need too: a red recover job (a failed
+    # `gh issue close`) must raise the issue. always() keeps a skipped sibling
+    # from masking a failed one.
+    if: always() && contains(needs.*.result, 'failure') && github.event_name == 'schedule'
+    needs: [verify, report, recover]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -145,7 +148,7 @@ jobs:
             | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
           if [ -z "$existing" ]; then
             gh issue create --title "$title" \
-              --body "The live-verify run itself failed (a step outside the continue-on-error verifications, or the report step): $RUN_URL. While it is red, site problems raise no issue either, so check the site manually per runbooks/pages-deploy-failed.md (Detect)."
+              --body "The live-verify run itself failed (a step outside the continue-on-error verifications, the report step, or the recover job that closes alert issues): $RUN_URL. If verify or report failed, site problems raise no issue either, so check the site manually per runbooks/pages-deploy-failed.md (Detect). If only recover failed, the site verified and an alert issue may be left open."
           else
             gh issue comment "$existing" --body "Still failing or failed again ($GITHUB_EVENT_NAME): $RUN_URL"
           fi
