@@ -40,7 +40,7 @@ def write(root, name, data):
 def run_main(root, argv_extra=None):
     out = os.path.join(root, "out.json")
     old = bi.sys.argv
-    bi.sys.argv = ["build-index.py", root, out]
+    bi.sys.argv = ["build-index.py", *(argv_extra or []), root, out]
     err = io.StringIO()
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
@@ -484,6 +484,35 @@ class MainTest(unittest.TestCase):
         self.assertEqual((h["hive_version"], h["cluster"]), ("1.2.0", "new-cluster"))
         self.assertEqual((h["first"], h["last"]), ("2026-02", "2026-03"))
         self.assertNotIn("_latest", h)
+
+    def test_hives_key_registered_from_registry(self):
+        # #283: each hive says whether keys/<hive_hash>.pub is committed, so the
+        # site can show which hives have registered a signing key.
+        with tempfile.TemporaryDirectory() as d:
+            data, keys = os.path.join(d, "data"), os.path.join(d, "keys")
+            write(data, "acme/2026-03/x.json", record("a", source={"org": "acme", "hive_id": "h1"}))
+            write(data, "acme/2026-03/y.json", record("b", source={"org": "acme", "hive_id": "h2"}))
+            os.makedirs(os.path.join(keys, "h2.pub.d"))  # a directory is not a key
+            for name in ("h1.pub", "README.md", "h2.txt"):
+                with open(os.path.join(keys, name), "w") as f:
+                    f.write("00" * 32)
+            # default: the registry beside the data root
+            _, idx, _ = run_main(data)
+            self.assertEqual({h["hive_id"]: h["key_registered"] for h in idx["hives"]}, {"h1": True, "h2": False})
+            os.remove(os.path.join(data, "out.json"))  # run_main writes inside the root
+            # --keys names another registry; a missing one registers nothing
+            _, idx, _ = run_main(data, ["--keys", os.path.join(d, "nope")])
+            self.assertEqual({h["hive_id"]: h["key_registered"] for h in idx["hives"]}, {"h1": False, "h2": False})
+
+    def test_keys_flag_without_value_is_usage_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = bi.sys.argv
+            bi.sys.argv = ["build-index.py", "--keys"]
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(bi.main(), 2)
+            finally:
+                bi.sys.argv = old
 
     def test_does_not_touch_live_data(self):
         live = os.path.join(HERE, "..", "data", "index.json")

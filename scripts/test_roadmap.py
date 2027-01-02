@@ -53,6 +53,16 @@ class RoadmapTest(unittest.TestCase):
         self.assertIn("only door", text)
         self.assertIn("onboarding item above is how that publisher is sought", text)
 
+    def test_roadmap_records_signing_key_adoption(self):
+        # #283: the key registry's adoption path and the condition for turning
+        # on --require-keys are written down, not left implicit.
+        text = read("ROADMAP.md")
+        self.assertIn("### Signing-key adoption", text)
+        self.assertIn("Direction (#283)", text)
+        self.assertIn("--require-keys", text)
+        self.assertIn("last 3 complete months", text)
+        self.assertIn("key_registered", text)
+
     def test_roadmap_rules_things_out(self):
         # The "Not planned" section is what gives a metric proposal a quick answer.
         self.assertIn("## Not planned", read("ROADMAP.md"))

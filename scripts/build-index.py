@@ -157,6 +157,15 @@ def load_exclude(path):
     return {e["id"] for e in json.loads(content) if isinstance(e.get("id"), str)}
 
 
+def registered_keys(keys_dir):
+    """Hive hashes with a key in the signing-key registry (keys/<hive_hash>.pub,
+    keys/README.md). A missing directory registers nothing."""
+    if not os.path.isdir(keys_dir):
+        return set()
+    return {n[:-len(".pub")] for n in os.listdir(keys_dir)
+            if n.endswith(".pub") and os.path.isfile(os.path.join(keys_dir, n))}
+
+
 def write_records(root, out_path):
     """--records mode: write unique_records() as a JSON array for validation."""
     recs = unique_records(root)
@@ -175,14 +184,17 @@ def main():
             print("usage: build-index.py --records <root> <out.json>", file=sys.stderr)
             return 2
         return write_records(argv[1], argv[2])
-    usage = "usage: build-index.py [--exclude quarantine.json] [root] [out.json]"
-    exclude_path, rest, i = None, [], 0
+    usage = "usage: build-index.py [--exclude quarantine.json] [--keys dir] [root] [out.json]"
+    exclude_path, keys_dir, rest, i = None, None, [], 0
     while i < len(argv):
-        if argv[i] == "--exclude":
+        if argv[i] in ("--exclude", "--keys"):
             if i + 1 >= len(argv):
                 print(usage, file=sys.stderr)
                 return 2
-            exclude_path = argv[i + 1]
+            if argv[i] == "--exclude":
+                exclude_path = argv[i + 1]
+            else:
+                keys_dir = argv[i + 1]
             i += 2
         else:
             rest.append(argv[i])
@@ -192,6 +204,8 @@ def main():
         return 2
     root = rest[0] if rest else "data"
     out_path = rest[1] if len(rest) > 1 else os.path.join(root, "index.json")
+    # the signing-key registry sits beside the data root (keys/ next to data/)
+    registered = registered_keys(keys_dir or os.path.join(os.path.dirname(os.path.abspath(root)), "keys"))
     recs = unique_records(root, load_exclude(exclude_path))
     if recs is None:
         return 1
@@ -280,6 +294,10 @@ def main():
         latest = dt.datetime.strptime(h["latest_published_at"], "%Y-%m-%dT%H:%M:%SZ")  # schema pins this form
         cutoff = (latest - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         h["repos"] = [repo for repo, last in sorted(repos.items(), key=lambda kv: kv[1], reverse=True) if last >= cutoff]
+        # #283: whether the hive's owner has committed keys/<hive_hash>.pub. The site's
+        # "Contributing hives" table shows it; it says a key is on file, not that every
+        # record was signature-checked (only the backfill path verifies against keys/).
+        h["key_registered"] = h["hive_id"] in registered
     real = [r for r in recs if not r.get("synthetic")]
     index = {
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),

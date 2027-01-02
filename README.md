@@ -54,9 +54,13 @@ hive spoke ──hourly POST /api/benchmarks/ingest──▶ hub (/data/benchmar
    conversion — a bundle whose content changed after sealing is dropped, not published. When
    the hive's Ed25519 public key is registered in [`keys/`](keys/) (one file per hive,
    committed by its owner), its signature is verified too: a bundle not signed under that key
-   never becomes a record. Hives without a registered key publish hash-checked only; the run's
-   summary says which is which per hive (`key=registered` / `key=missing`), and
-   `--require-keys` withholds an unregistered hive's records entirely. See
+   never becomes a record. That check runs in `scripts/backfill-from-cluster.sh`; the hourly hub
+   path does not read `keys/` — it authenticates each spoke by its heartbeat bearer and relies on
+   the spoke's own seal and signature checks. Hives without a registered key publish
+   hash-checked only; the "Contributing hives" table on the site shows each hive's key status,
+   a backfill run's summary says it per hive (`key=registered` / `key=missing`), and
+   `--require-keys` withholds an unregistered hive's records entirely — so it stays off until
+   the adoption condition in [ROADMAP.md](ROADMAP.md#signing-key-adoption) holds. See
    [keys/README.md](keys/README.md).
 
 Each hive's hash is shown to its owner in the dashboard (Settings → Benchmarks) and listed in the

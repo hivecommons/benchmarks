@@ -168,8 +168,8 @@
 
   function renderHives(hives) {
     const rows = hives.filter((h) => !h.synthetic);
-    document.getElementById("by-hive").innerHTML = `<table><thead><tr><th>hive id</th><th>cluster</th><th>hive version</th><th>public orgs</th><th class="num">records</th><th class="num">attributed</th><th class="num">authored</th><th class="num">reviews</th><th>months</th></tr></thead>
-      <tbody>${rows.map((h) => `<tr><td><code>${escapeHtml(h.hive_id)}</code></td><td>${escapeHtml(h.cluster || "")}</td><td>${escapeHtml(h.hive_version || "")}</td><td>${escapeHtml((h.orgs || []).join(", ")) || '<span class="nr">anonymized</span>'}</td><td class="num">${fmtInt(h.records)}</td><td class="num">${fmtInt(h.attributed)}</td><td class="num">${fmtInt(h.authored)}</td><td class="num">${fmtInt(h.reviews)}</td><td>${h.first}${h.first !== h.last ? " → " + h.last : ""}</td></tr>`).join("")}</tbody></table>`;
+    document.getElementById("by-hive").innerHTML = `<table><thead><tr><th>hive id</th><th>cluster</th><th>hive version</th><th>public orgs</th><th class="num">records</th><th class="num">attributed</th><th class="num">authored</th><th class="num">reviews</th><th>months</th><th title="keys/&lt;hive hash&gt;.pub is committed (keys/README.md)">signing key</th></tr></thead>
+      <tbody>${rows.map((h) => `<tr><td><code>${escapeHtml(h.hive_id)}</code></td><td>${escapeHtml(h.cluster || "")}</td><td>${escapeHtml(h.hive_version || "")}</td><td>${escapeHtml((h.orgs || []).join(", ")) || '<span class="nr">anonymized</span>'}</td><td class="num">${fmtInt(h.records)}</td><td class="num">${fmtInt(h.attributed)}</td><td class="num">${fmtInt(h.authored)}</td><td class="num">${fmtInt(h.reviews)}</td><td>${h.first}${h.first !== h.last ? " → " + h.last : ""}</td><td>${h.key_registered ? "registered" : '<span class="nr">not registered</span>'}</td></tr>`).join("")}</tbody></table>`;
   }
 
   // One row per canonical model; with split on, each model row heads a group
