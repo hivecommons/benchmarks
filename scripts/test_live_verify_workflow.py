@@ -109,13 +109,21 @@ class LiveVerifyWorkflowTest(unittest.TestCase):
                           out + " outcome must cross the job boundary via env")
         self.assertEqual(self.job_permissions("report"), ["permissions:", "issues: write"])
 
-    def test_alert_on_failure_wired_to_verify_and_report(self):
+    def test_alert_on_failure_wired_to_verify_report_and_recover(self):
         # The monitor's own exit path: a red run must raise an issue (#122).
+        # `recover` is a need too (#280): job-level `failure()` sees only the
+        # job's direct needs, so a red recover sibling would leave the run red
+        # with no issue. always() keeps a skipped sibling from masking a
+        # failed one.
         alert = self.job("alert-on-failure")
-        self.assertIn("needs: [verify, report]", alert)
+        self.assertIn("needs: [verify, report, recover]", alert)
         cond = [l for l in alert if l.startswith("if:")]
         self.assertEqual(len(cond), 1)
-        self.assertIn("failure()", cond[0])
+        self.assertIn("always()", cond[0],
+                      "a skipped sibling must not mask a failed one")
+        self.assertIn("contains(needs.*.result, 'failure')", cond[0],
+                      "a failed recover sibling must fire the watcher, not "
+                      "only a failed verify or report")
         self.assertIn("github.event_name == 'schedule'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-failure"), ["permissions:", "issues: write"])
         self.assertIn("gh issue create", "\n".join(alert))
