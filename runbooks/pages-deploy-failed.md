@@ -183,10 +183,14 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   from `/api/benchmarks/export?since=<watermark_at>` mean idle.
   Rule out a local cause first: if the silent hive's records arrive through
   the manual backfill (`scripts/backfill-from-cluster.sh`, a recovery path
-  being retired, see ROADMAP.md; no hive has depended on it since the hub
-  publisher's first commit on 2026-11-11, so check `git log -- data/fleet/<hash>`
-  for a non-App commit first) rather than its own spoke publisher, a failed
-  scrape on the operator's machine looks identical to a silent hive. That
+  being retired, see ROADMAP.md) rather than its own spoke publisher, a failed
+  scrape on the operator's machine looks identical to a silent hive. Every
+  `data/fleet/` commit since 2026-11-23 is the hub App's, so no hive's records
+  arrive that way today. To check one hive, look at the author of its newest
+  record commit, `git log -1 --format='%an' -- data/fleet/<hash>`:
+  `hivecommons-hive[bot]` means the hub carries it (a person's name earlier
+  in the history may just be the 2026-11-11 import or the 2026-11-23
+  duplicate removal). That
   script records a per-namespace outcome, prints a summary, and exits nonzero
   in six cases. A namespace with `benchmarks.publish: false` instead reports
   `opted-out` and succeeds without converting or changing existing records;

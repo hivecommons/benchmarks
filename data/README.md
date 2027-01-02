@@ -8,8 +8,9 @@ quarantined at build time: excluded from `data/index.json` and reported by the `
 for every hive. A pull request that quarantines fails CI instead.
 
 * `data/fleet/<hive_hash>/<yyyy-mm>.json` — real records, one directory per hive (anonymous hash),
-  one file per month. Written by the hub publisher (hivecommons/hive#17716, RFC #17694); hives that
-  have not upgraded yet are covered by `scripts/backfill-from-cluster.sh`. Record ids are stable, so
+  one file per month. Written by the hub publisher (hivecommons/hive#17716, RFC #17694), which
+  carries every publishing hive; the manual recovery path
+  (`scripts/backfill-from-cluster.sh`) is being retired (see ROADMAP.md). Record ids are stable, so
   re-runs overwrite in place: when the same id from the same hive appears more than once (e.g. in two
   month files), the copy with the latest `published_at` wins.
 * `data/sample/` — **synthetic** hand-written records (`"synthetic": true`) so the site renders

@@ -29,13 +29,23 @@ class RoadmapTest(unittest.TestCase):
         self.assertIn("### Retire the manual backfill", text)
         self.assertIn("Decision (#282", text)
         self.assertIn("8 consecutive weeks", text)
-        self.assertIn("security and\n  correctness fixes", text)
+        self.assertIn("security and correctness fixes", " ".join(text.split()))
         self.assertIn("git log --format='%an' --since=<date> -- data/fleet", text)
+        # The 8 weeks count from the last non-App commit (the 2026-11-23
+        # duplicate removal), not the hub App's first commit, so they are
+        # met on 2027-01-18; 2027-01-06 contradicts the recorded condition.
+        self.assertIn("met on 2027-01-18", text)
+        self.assertNotIn("2027-01-06", text)
         readme = read("README.md")
         self.assertNotIn("Until that ships to every hive", readme)
         self.assertIn("Retire the manual backfill", readme)
+        self.assertIn("since 2026-11-23", " ".join(readme.split()))
         self.assertNotIn("the stopgap until\n  the hub publisher ships",
                          read("runbooks", "pages-deploy-failed.md"))
+        # The framing sweep covers data/README.md too: no doc still tells a
+        # hive it is covered by the backfill.
+        self.assertNotIn("covered by `scripts/backfill-from-cluster.sh`",
+                         read("data", "README.md"))
 
     def test_roadmap_documents_producer_path(self):
         # The non-Hive producer path names the minimum record, the validation
