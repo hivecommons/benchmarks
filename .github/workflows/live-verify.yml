@@ -128,8 +128,11 @@ jobs:
     # The monitor's own failure path, mirroring pages.yml: a red scheduled run
     # (a failed verify step outside the continue-on-error checks, or a failed
     # report step) must raise an issue, or the monitor goes dark silently.
-    if: failure() && github.event_name == 'schedule'
-    needs: [verify, report]
+    # `recover` is a sibling, so it is a need too: a red recover job (a failed
+    # `gh issue close`) must raise the issue. always() keeps a skipped sibling
+    # from masking a failed one.
+    if: always() && contains(needs.*.result, 'failure') && github.event_name == 'schedule'
+    needs: [verify, report, recover]
     runs-on: ubuntu-latest
     permissions:
       issues: write

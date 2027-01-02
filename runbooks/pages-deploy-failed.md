@@ -100,8 +100,9 @@ Nine issues can open on their own. Each links the run that opened it:
   store key silently skews or degrades the published records until the ports
   are synced. Go to [Re-sync the hive ports](#re-sync-the-hive-ports).
 - `benchmarks: live-verify run failed`: a scheduled `live-verify` run failed
-  outside its `continue-on-error` verification steps — the checkout, or the
-  `report` step that opens the issues above (`alert-on-failure`; scheduled
+  outside its `continue-on-error` verification steps — the checkout, the
+  `report` step that opens the issues above, or the `recover` job that closes
+  them (`alert-on-failure`; scheduled
   runs only). While the run is red the monitor is dark, so the issues above
   are not being opened either: check the site manually with the curl below,
   then open the linked run
