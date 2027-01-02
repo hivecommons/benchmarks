@@ -16,10 +16,46 @@ class RoadmapTest(unittest.TestCase):
         # A prospective publisher must be able to find the direction from the front door.
         self.assertIn("](ROADMAP.md)", read("README.md"))
 
-    def test_roadmap_tracks_in_flight_operations_issues(self):
+    def test_roadmap_records_landed_operations_issues(self):
         text = read("ROADMAP.md")
         for n in (193, 196, 199, 204):
             self.assertIn("#%d" % n, text, n)
+
+    def test_roadmap_records_backfill_retirement(self):
+        # #282: the backfill stopgap has a recorded end state, a measurable
+        # retirement condition and a scope limit, and the README no longer
+        # promises it is needed "until that ships to every hive".
+        text = read("ROADMAP.md")
+        self.assertIn("### Retire the manual backfill", text)
+        self.assertIn("Decision (#282", text)
+        self.assertIn("8 consecutive weeks", text)
+        self.assertIn("security and correctness fixes", " ".join(text.split()))
+        self.assertIn("git log --format='%an' --since=<date> -- data/fleet", text)
+        # The 8 weeks count from the last non-App commit (the 2026-11-23
+        # duplicate removal), not the hub App's first commit, so they are
+        # met on 2027-01-18; 2027-01-06 contradicts the recorded condition.
+        self.assertIn("met on 2027-01-18", text)
+        self.assertNotIn("2027-01-06", text)
+        readme = read("README.md")
+        self.assertNotIn("Until that ships to every hive", readme)
+        self.assertIn("Retire the manual backfill", readme)
+        self.assertIn("since 2026-11-23", " ".join(readme.split()))
+        self.assertNotIn("the stopgap until\n  the hub publisher ships",
+                         read("runbooks", "pages-deploy-failed.md"))
+        # The framing sweep covers data/README.md too: no doc still tells a
+        # hive it is covered by the backfill.
+        self.assertNotIn("covered by `scripts/backfill-from-cluster.sh`",
+                         read("data", "README.md"))
+        # ...and the script's own header, which an operator reads first.
+        header = read("scripts", "backfill-from-cluster.sh").split("\n\n", 1)[0]
+        self.assertNotIn("Stopgap until the hub publisher ships", header)
+        self.assertIn("Retire the manual backfill", header)
+        # The takedown runbook's backfill step says it is inapplicable today,
+        # like its sibling in the pages runbook.
+        for doc in (("runbooks", "data-takedown.md"),
+                    ("runbooks", "pages-deploy-failed.md")):
+            flat = " ".join(read(*doc).split())
+            self.assertIn("commit since 2026-11-23 is the hub App's", flat, doc)
 
     def test_roadmap_documents_producer_path(self):
         # The non-Hive producer path names the minimum record, the validation

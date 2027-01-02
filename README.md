@@ -48,8 +48,10 @@ hive spoke ──hourly POST /api/benchmarks/ingest──▶ hub (/data/benchmar
    `data/fleet/<hive_hash>/<yyyy-mm>.json` here. Pages rebuilds on push, so the site lags the
    fleet by at most about two hours. Owners can also read their own records from
    `GET /api/benchmarks/export?since=`. Implementation: hivecommons/hive#17716 (RFC #17694).
-   Until that ships to every hive, `scripts/backfill-from-cluster.sh` does the same from
-   `kubectl`, and a nightly workflow rebuilds the index.
+   The hub publisher carries every hive: every commit to `data/fleet/` since 2026-11-23
+   (the last hand fix) is the hub App's. `scripts/backfill-from-cluster.sh`, which does the same from
+   `kubectl`, is kept only as a manual recovery path and is being retired (see
+   [ROADMAP.md](ROADMAP.md), "Retire the manual backfill"). A nightly `pages` run rebuilds the index.
 4. **Evidence is checked before it publishes.** Every bundle's seal hash is verified on
    conversion — a bundle whose content changed after sealing is dropped, not published. When
    the hive's Ed25519 public key is registered in [`keys/`](keys/) (one file per hive,

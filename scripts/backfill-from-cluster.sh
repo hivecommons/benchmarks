@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stopgap until the hub publisher ships (hivecommons/hive#17694): pull evidence
+# Recovery path being retired (ROADMAP.md, "Retire the manual backfill"): the
+# hub publisher (hivecommons/hive#17716) now carries every hive. Pull evidence
 # bundles from every hive-hosted-* spoke on the given kube contexts, convert
 # them to benchmark records and write them under data/fleet/<hive_hash>/.
 #
