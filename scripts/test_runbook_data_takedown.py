@@ -49,6 +49,16 @@ class RunbookDataTakedownTest(unittest.TestCase):
         self.assertIn("Do not edit the hub copy until step 3 is done", self.flat)
         self.assertIn("If an owner cannot be reached, the hub must stay disabled", self.flat)
 
+    def test_backfill_path_is_stopped_and_honours_both_owner_opt_outs(self):
+        stop = self.flat.split("## Stop the source", 1)[1].split("## Remove from the hub", 1)[0]
+        self.assertIn("scripts/backfill-from-cluster.sh", stop)
+        self.assertIn("benchmarks.publish: false", stop)
+        self.assertIn("benchmarks.repo_consent: false", stop)
+        self.assertIn("opted-out", stop)
+        self.assertIn("repo-consent=withheld", stop)
+        self.assertIn("do not run it against a context containing the affected hive", stop)
+        self.assertIn("step 4 must also be done before removing records", stop)
+
     def test_hub_is_re_enabled_only_after_the_source_is_confirmed(self):
         verify = self.flat.split("## Verify", 1)[1]
         self.assertIn("only when both are true: 1. step 3 is confirmed for every affected hive", verify)

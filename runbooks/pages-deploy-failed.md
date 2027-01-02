@@ -183,7 +183,10 @@ git ls-remote https://github.com/hivecommons/benchmarks refs/heads/main
   the hub publisher ships) rather than its own spoke publisher, a failed
   scrape on the operator's machine looks identical to a silent hive. That
   script records a per-namespace outcome, prints a summary, and exits nonzero
-  in six cases: no hive-hosted-* namespace matched at all; a namespace
+  in six cases. A namespace with `benchmarks.publish: false` instead reports
+  `opted-out` and succeeds without converting or changing existing records;
+  `benchmarks.repo_consent: false` reports `repo-consent=withheld`. The failure
+  cases are: no hive-hosted-* namespace matched at all; a namespace
   matched but produced no evidence; `convert-evidence.py` failed for a
   namespace; the meta capture failed for a namespace that scraped ok (its
   records were not written, because without the hive id from

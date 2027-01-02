@@ -25,9 +25,14 @@
 # hive_id the id falls back to the namespace suffix, which re-keys the hive
 # (a new fleet dir and new record ids, so its history duplicates on the
 # leaderboard) — strictly worse than a missing cost figure (#234).
-# Repo names are kept only for repositories GitHub reports as public; the
-# hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
-# are merged into the hive/month file by stable id (the new copy wins).
+# Owner opt-outs in hive.yaml are authoritative here too: benchmarks.publish:
+# false withholds the namespace with an opted-out outcome (a successful run,
+# not missing evidence), and benchmarks.repo_consent: false keeps that hive's
+# repositories out of the visibility lookup and withholds their names. Other
+# repo names are kept only for repositories GitHub reports as public; the hive
+# id is hashed (see convert-evidence.py). Re-running is idempotent: records are
+# merged into the hive/month file by stable id (the new copy wins), but an
+# opted-out namespace is never converted, so a takedown is not merged back in.
 # Note: directory names under tree/evidence/<owner>/<repo>/ are spoke-controlled
 # and are never covered by the bundle seal hash or Ed25519 signature; treat them
 # as untrusted input and never interpolate them into queries, templates or paths
@@ -112,6 +117,14 @@ reason() { # file
   if [ -s "$1" ]; then printf ': %s' "$(tail -n 3 "$1" | tr '\n' ' ' | cut -c1-300)"; fi
 }
 
+benchmarks_value() { # key meta-file
+  awk -v key="$1" '
+    /^benchmarks:/ { in_benchmarks=1; next }
+    in_benchmarks && /^[^[:space:]#]/ { exit }
+    in_benchmarks && $1 == key ":" { print tolower($2); exit }
+  ' "$2"
+}
+
 pull() { # ctx ns
   local ctx=$1 ns=$2 dir="$WORK/$1/$2" pod status lc rc
   mkdir -p "$dir"
@@ -161,8 +174,9 @@ if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is no
   fi
   echo "$lc" > "$dir/launch-cost"
   # Meta capture: hive_id (which keys the fleet directory and every record id,
-  # see convert-evidence.py), the sandbox runtime and the hive version, read
-  # from /etc/hive/hive.yaml on the spoke. Outcome in $dir/meta: fetched /
+  # see convert-evidence.py), the sandbox runtime, the benchmarks consent
+  # settings and the hive version, read from /etc/hive/hive.yaml on the spoke.
+  # Outcome in $dir/meta: fetched /
   # missing-key (exec ok but no hive_id: line — a config-format change, so the
   # id would fall back to the namespace suffix and silently re-key the hive:
   # new fleet dir, new record ids, a duplicate hive on the leaderboard) /
@@ -172,7 +186,12 @@ if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is no
   # agent_sandbox is optional in hive.yaml (runtime=none is a real state).
   rm -f "$dir/meta.txt" "$dir/meta.err"
   meta=failed
-  if timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c 'grep -E "^hive_id:|^agent_sandbox:" -A3 /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null' > "$dir/meta.txt" 2>"$dir/meta.err"; then
+  if timed "$FETCH_TIMEOUT" kubectl --context "$ctx" -n "$ns" exec "$pod" -c hive -- sh -c "awk '
+    /^hive_id:/ { print; next }
+    /^agent_sandbox:/ || /^benchmarks:/ { capture=1; print; next }
+    /^[^[:space:]#]/ { capture=0 }
+    capture { print }
+  ' /etc/hive/hive.yaml; (hive --version || /hive --version) 2>/dev/null" > "$dir/meta.txt" 2>"$dir/meta.err"; then
     if [ -n "$(awk '/^hive_id:/{print $2}' "$dir/meta.txt" | head -1)" ]; then
       meta=fetched
     else
@@ -183,6 +202,11 @@ if not isinstance(json.load(open(sys.argv[1])), dict): sys.exit("top level is no
     echo "WARN $ctx/$ns: meta capture failed on pod $pod (kubectl exec); the hive id would fall back to the namespace suffix and re-key this hive (new fleet dir, new record ids)$(reason "$dir/meta.err")" >&2
   fi
   echo "$meta" > "$dir/meta"
+  if [ "$meta" = fetched ] && [ "$(benchmarks_value publish "$dir/meta.txt")" = false ]; then
+    status=opted-out
+    rm -f "$dir/records" "$dir/costed" "$dir/skipped_no_model" "$dir/verify-key"
+    echo "WITHHELD $ctx/$ns: benchmarks.publish=false; evidence was not converted and existing records were left unchanged" >&2
+  fi
   kubectl --context "$ctx" -n "$ns" --request-timeout="${API_TIMEOUT}s" get deploy hive -o jsonpath='{.spec.template.spec.containers[?(@.name=="hive")].image}' > "$dir/image.txt" 2>/dev/null || true
   echo "$ctx" > "$dir/ctx.txt"
   echo "$status" > "$dir/status"
@@ -206,10 +230,21 @@ if [ ! -s "$WORK/namespaces.txt" ]; then
   exit 1
 fi
 
-# Repo visibility: one GraphQL call per 60 repos.
+# Repo visibility: one GraphQL call per 60 repos. Only hives that will convert
+# and have not withheld repo consent contribute names to the lookup.
 # Directory names under tree/evidence/ are spoke-controlled and not seal-checked;
 # validate against GitHub's owner/name charset and pass values as GraphQL variables.
-find "$WORK" -path '*/tree/evidence/*' -mindepth 6 -maxdepth 6 -type d | awk -F/ '{print $(NF-1)"/"$NF}' | sort -u > "$WORK/repos.txt"
+: > "$WORK/repos.txt"
+while read -r ctx ns; do
+  dir="$WORK/$ctx/$ns"
+  [ "$(cat "$dir/status" 2>/dev/null || echo unknown)" = ok ] || continue
+  [ "$(cat "$dir/meta" 2>/dev/null || echo unknown)" = fetched ] || continue
+  [ "$(benchmarks_value repo_consent "$dir/meta.txt")" = false ] && continue
+  if [ -d "$dir/tree/evidence" ]; then
+    find "$dir/tree/evidence" -mindepth 2 -maxdepth 2 -type d | awk -F/ '{print $(NF-1)"/"$NF}' >> "$WORK/repos.txt"
+  fi
+done < "$WORK/namespaces.txt"
+sort -u "$WORK/repos.txt" -o "$WORK/repos.txt"
 : > "$WORK/repos.valid.txt"
 while IFS= read -r r; do
   if [[ "$r" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
@@ -271,6 +306,13 @@ while read -r ctx ns; do
   runtime=$(awk '/^agent_sandbox:/,0' "$dir/meta.txt" | awk '/runtime:/{print $2}' | head -1); [ -z "$runtime" ] && runtime=none
   case "$(cat "$dir/ctx.txt")" in *lke*) cluster=lke;; *oke*) cluster=oke;; *) cluster=$(cat "$dir/ctx.txt");; esac
   LC=""; [ -f "$dir/launch-cost.json" ] && LC="$dir/launch-cost.json"
+  public_repos="$WORK/public-repos.txt"
+  if [ "$(benchmarks_value repo_consent "$dir/meta.txt")" = false ]; then
+    # A shared allow-list could name a repo another hive allowed. An empty
+    # per-hive list makes this owner's opt-out authoritative in every case.
+    public_repos="$dir/public-repos.txt"
+    : > "$public_repos"
+  fi
   hash=$(python3 -c "import hashlib,sys;print(hashlib.sha256(('hivecommons-benchmarks/v1/'+sys.argv[1]).encode()).hexdigest()[:16])" "$hid")
   # Signature verification (#254): the registry at keys/<hive_hash>.pub holds
   # the hive's Ed25519 public key, committed by its owner (keys/README.md).
@@ -291,7 +333,7 @@ while read -r ctx ns; do
     fi
   fi
   if ! python3 scripts/convert-evidence.py --evidence "$dir/tree/evidence" --hive-id "$hid" --hive-version "$ver" --cluster "$cluster" \
-    --sandbox-runtime "$runtime" --public-repos "$WORK/public-repos.txt" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
+    --sandbox-runtime "$runtime" --public-repos "$public_repos" --out "data/fleet/$hash" ${SINCE:+--since "$SINCE"} \
     ${LC:+--launch-cost "$LC"} ${KEY:+--verify-key "$KEY"} 2>"$dir/convert.err"; then
     cat "$dir/convert.err" >&2
     echo "ERROR $ctx/$ns: convert-evidence.py failed" >&2
@@ -310,6 +352,7 @@ done < "$WORK/namespaces.txt"
 # Summary: make every namespace's outcome visible, so a broken scrape is never
 # mistaken for a hive that stopped publishing.
 ok_count=0
+opted_out_count=0
 failed=""
 lc_failed=""
 meta_failed=""
@@ -317,7 +360,10 @@ key_failed=""
 while read -r ctx ns; do
   dir="$WORK/$ctx/$ns"
   status=$(cat "$dir/status" 2>/dev/null || echo unknown)
-  if [ "$status" = ok ]; then
+  if [ "$status" = opted-out ]; then
+    opted_out_count=$((opted_out_count+1))
+    echo "  $ns ($ctx): opted-out (benchmarks.publish=false), records withheld" >&2
+  elif [ "$status" = ok ]; then
     ok_count=$((ok_count+1))
     lc=$(cat "$dir/launch-cost" 2>/dev/null || echo unknown)
     [ "$lc" = fetched ] || [ "$lc" = missing ] || lc_failed="$lc_failed $ns($lc)"
@@ -330,13 +376,17 @@ while read -r ctx ns; do
     if [ "$REQUIRE_KEYS" = yes ] && [ "$m" = fetched ] && [ "$k" != registered ]; then
       key_failed="$key_failed $ns($k)"
     fi
-    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), skipped_no_model=$(cat "$dir/skipped_no_model" 2>/dev/null || echo 0+0), meta=$m, key=$k" >&2
+    repo_consent=allowed
+    [ "$(benchmarks_value repo_consent "$dir/meta.txt")" = false ] && repo_consent=withheld
+    echo "  $ns ($ctx): ok, records=$(cat "$dir/records" 2>/dev/null || echo 0), launch-cost=$lc, costed=$(cat "$dir/costed" 2>/dev/null || echo 0), skipped_no_model=$(cat "$dir/skipped_no_model" 2>/dev/null || echo 0+0), meta=$m, key=$k, repo-consent=$repo_consent" >&2
   else
     failed="$failed $ns($status)"
     echo "  $ns ($ctx): $status" >&2
   fi
 done < "$WORK/namespaces.txt"
-echo "summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok" >&2
+summary="summary: $ok_count of $(wc -l < "$WORK/namespaces.txt") namespaces scraped ok"
+[ "$opted_out_count" = 0 ] || summary="$summary, $opted_out_count opted out"
+echo "$summary" >&2
 if [ -n "$failed" ]; then
   echo "ERROR: scrape incomplete, no evidence from:$failed; fix the namespaces above (see the WARN lines) and re-run before committing - until then the nightly per-hive freshness check (14 days by default) is the only signal that these hives are missing" >&2
   exit 1

@@ -47,9 +47,19 @@ request merges), and the hub merges them into the month file by record id.
    `hive_hash` you are removing, and `publish: false` (or `repo_consent: false`,
    where that is enough). Then wait one hour, because a push that had already
    started can still arrive.
+4. If the hive's records arrive through `scripts/backfill-from-cluster.sh`,
+   stop that path too. Use a checkout with the backfill consent handling: it
+   skips conversion when `benchmarks.publish: false`, so removed record ids are
+   not merged back, and emits no repo or org names when
+   `benchmarks.repo_consent: false`. The next backfill summary must report
+   `opted-out` for a full takedown, or `repo-consent=withheld` for a name-only
+   remedy. An older backfill copy ignores both settings: until the operator can
+   update it, do not run it against a context containing the affected hive.
+   Suspend a scheduled backfill if necessary.
 
-Do not edit the hub copy until step 3 is done for every affected hive. If the
-hub is disabled (step 2), you can
+Do not edit the hub copy until step 3 is done for every affected hive. For a
+backfill-published hive, step 4 must also be done before removing records here.
+If the hub is disabled (step 2), you can
 [remove from this repository](#remove-from-this-repository) while you wait. If an
 owner cannot be reached, the hub must stay disabled.
 

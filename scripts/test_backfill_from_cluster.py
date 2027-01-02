@@ -127,6 +127,11 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
         print("hive_id: mock-hive")
         print("agent_sandbox:")
         print("  runtime: podman")
+        benchmarks = json.loads(os.environ.get("MOCK_BENCHMARKS", "{}"))
+        if benchmarks:
+            print("benchmarks:")
+            for key, value in benchmarks.items():
+                print(f"  {key}: {str(value).lower()}")
         print("hive 9.9.9")
 sys.exit(0)
 '''
@@ -307,6 +312,40 @@ class BackfillFromClusterTest(unittest.TestCase):
         p = self.run_sh(MOCK_GH_RESPONSE=self.visibility(False))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.records()[0]["task"]["repo"], "acme/widgets")
+
+    def test_publish_false_preserves_takedown_and_reports_opted_out(self):
+        self.restore_clean_snapshot()
+        month = self.fleet_files()[0]
+        with open(month, "w") as f:
+            f.write("[]\n")   # the runbook's per-file takedown step
+        gh_log = os.path.join(self.root, "gh_calls.jsonl")
+        p = self.run_sh(
+            MOCK_BENCHMARKS=json.dumps({"publish": False}),
+            MOCK_GH_LOG=gh_log,
+            MOCK_GH_RESPONSE=self.visibility(False),
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.status_of(), "opted-out")
+        self.assertIn("opted-out (benchmarks.publish=false), records withheld", p.stderr)
+        self.assertIn("summary: 0 of 1 namespaces scraped ok, 1 opted out", p.stderr)
+        self.assertNotIn("ERROR:", p.stderr)
+        self.assertFalse(os.path.exists(gh_log))
+        with open(month) as f:
+            self.assertEqual(json.load(f), [])
+
+    def test_repo_consent_false_skips_lookup_and_withholds_repo_name(self):
+        gh_log = os.path.join(self.root, "gh_calls.jsonl")
+        p = self.run_sh(
+            MOCK_BENCHMARKS=json.dumps({"repo_consent": False}),
+            MOCK_GH_LOG=gh_log,
+            MOCK_GH_RESPONSE=self.visibility(False),
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("repo-consent=withheld", p.stderr)
+        self.assertFalse(os.path.exists(gh_log))
+        with open(os.path.join(self.work, "repos.txt")) as f:
+            self.assertEqual(f.read(), "")
+        self.assertNotIn("repo", self.records()[0]["task"])
 
     def test_repo_not_reported_public_is_withheld(self):
         for is_private in (True, None):
