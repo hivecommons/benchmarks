@@ -25,6 +25,15 @@ whose key is not registered publishes hash-checked records only: the run records
 `key=missing` for it and says so in a WARN, and with `--require-keys` the run fails instead
 (its records are withheld rather than published unverified).
 
+The registry is read only by that backfill path. Records the hub commits hourly are
+authenticated by the spoke's heartbeat bearer and rely on the spoke's own seal and signature
+checks; the hub does not consult `keys/` (ROADMAP.md, "Signing-key adoption"). The site's
+"Contributing hives" table shows each hive's key status (`key_registered` in
+`data/index.json`, set when `keys/<hive_hash>.pub` exists), so registering is visible at once.
+
+Until every hive that published in the last 3 complete months has registered a key,
+`--require-keys` would withhold nearly every record, so backfill runs leave it off (ROADMAP.md).
+
 Records are merged by stable id and the new copy wins, so registering a key also covers the
 hive's already-published history: the next backfill run re-converts it and every bundle that
 verifies replaces its older hash-checked record.

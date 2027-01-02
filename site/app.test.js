@@ -194,6 +194,14 @@ test("renderHives: escapes every contributed string", () => {
   assert.ok(!html.includes("<img"));
 });
 
+test("renderHives: shows whether each hive's signing key is registered (#283)", () => {
+  const row = { records: 1, attributed: 0, authored: 1, reviews: 0, first: "2026-12", last: "2026-12" };
+  const html = render(app.renderHives, [{ ...row, hive_id: "aaaa", key_registered: true }, { ...row, hive_id: "bbbb" }]);
+  assert.ok(html.includes("<th title=") && html.includes("signing key</th>"));
+  assert.equal(count(html, "<td>registered</td>"), 1);
+  assert.equal(count(html, '<span class="nr">not registered</span>'), 1);
+});
+
 test("renderCostBasis: escapes the price table date and model names", () => {
   const html = render(app.renderCostBasis, { price_table_as_of: HOSTILE,
     medians: [{ role: "author", model: HOSTILE, usd: 1, n: 1, how: "model" }] });
