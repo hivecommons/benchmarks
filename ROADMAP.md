@@ -79,6 +79,38 @@ Onboarding is owned and reviewable, not passive:
   open, record that the site is Hive-only for now, and revisit when a
   publisher asks.
 
+### Signing-key adoption
+
+Signature verification of evidence bundles (#254, #255, #256) shipped with an
+empty registry: at the time of #283, [`keys/`](keys/) held no hive key, none of
+the 29 hashes under `data/fleet/` had registered one, and the only consumer of
+the registry was the backfill stopgap (`scripts/backfill-from-cluster.sh`).
+`scripts/build-index.py` now reads the registry too, but only to report each
+hive's `key_registered` status; the backfill remains the only path that checks
+signatures against it. The hub path that writes every hourly commit
+authenticates the spoke by its heartbeat bearer and takes the spoke's own seal
+and signature checks on trust; it never reads `keys/`.
+
+Direction (#283): **drive adoption of what exists** before building more.
+
+1. Each publishing hive's owner commits `keys/<hive_hash>.pub` by the PR
+   process in [keys/README.md](keys/README.md). Keys are attested by the
+   owner, never fetched by automation.
+2. The site's "Contributing hives" table shows each hive's key status
+   (`signing key`: registered / not registered, from the `key_registered`
+   field `scripts/build-index.py` writes per hive), so a reader can see who has
+   registered without reading a backfill run's log. A registered key says a key
+   is on file; it does not mean the hub re-verified that hive's records.
+3. `--require-keys` stays off by default in backfill runs until **every hive
+   that published a record in the last 3 complete months has registered a
+   key**; until then it would withhold every hive's records. Turning it on is a
+   pull request that shows the condition holds.
+
+Verifying registered keys on the primary path — a benchmarks-side re-check of
+published months, or hub-side signature verification at ingest — is the
+continuation once keys exist; it is not scheduled, and nothing in the hub path
+changes until it is.
+
 ### Cost: `reported` stays, estimates stay labelled
 
 `cost.basis = reported` (a billed figure the harness or gateway returned,
