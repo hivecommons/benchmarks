@@ -84,10 +84,12 @@ Onboarding is owned and reviewable, not passive:
 Signature verification of evidence bundles (#254, #255, #256) shipped with an
 empty registry: at the time of #283, [`keys/`](keys/) held no hive key, none of
 the 29 hashes under `data/fleet/` had registered one, and the only consumer of
-the registry is the backfill stopgap (`scripts/backfill-from-cluster.sh`). The
-hub path that writes every hourly commit authenticates the spoke by its
-heartbeat bearer and takes the spoke's own seal and signature checks on trust;
-it never reads `keys/`.
+the registry was the backfill stopgap (`scripts/backfill-from-cluster.sh`).
+`scripts/build-index.py` now reads the registry too, but only to report each
+hive's `key_registered` status; the backfill remains the only path that checks
+signatures against it. The hub path that writes every hourly commit
+authenticates the spoke by its heartbeat bearer and takes the spoke's own seal
+and signature checks on trust; it never reads `keys/`.
 
 Direction (#283): **drive adoption of what exists** before building more.
 

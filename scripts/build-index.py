@@ -159,7 +159,9 @@ def load_exclude(path):
 
 def registered_keys(keys_dir):
     """Hive hashes with a key in the signing-key registry (keys/<hive_hash>.pub,
-    keys/README.md). A missing directory registers nothing."""
+    keys/README.md). A missing directory — or a path that is not a directory,
+    e.g. --keys naming a regular file — registers nothing, like --exclude with
+    a missing file."""
     if not os.path.isdir(keys_dir):
         return set()
     return {n[:-len(".pub")] for n in os.listdir(keys_dir)

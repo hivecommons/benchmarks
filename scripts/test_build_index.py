@@ -492,7 +492,7 @@ class MainTest(unittest.TestCase):
             data, keys = os.path.join(d, "data"), os.path.join(d, "keys")
             write(data, "acme/2026-03/x.json", record("a", source={"org": "acme", "hive_id": "h1"}))
             write(data, "acme/2026-03/y.json", record("b", source={"org": "acme", "hive_id": "h2"}))
-            os.makedirs(os.path.join(keys, "h2.pub.d"))  # a directory is not a key
+            os.makedirs(os.path.join(keys, "h2.pub"))  # a directory is not a key
             for name in ("h1.pub", "README.md", "h2.txt"):
                 with open(os.path.join(keys, name), "w") as f:
                     f.write("00" * 32)
@@ -506,13 +506,9 @@ class MainTest(unittest.TestCase):
 
     def test_keys_flag_without_value_is_usage_error(self):
         with tempfile.TemporaryDirectory() as d:
-            old = bi.sys.argv
-            bi.sys.argv = ["build-index.py", "--keys"]
-            try:
-                with contextlib.redirect_stderr(io.StringIO()):
-                    self.assertEqual(bi.main(), 2)
-            finally:
-                bi.sys.argv = old
+            rc, _, err = self.run_main_argv(["--keys"], d)
+        self.assertEqual(rc, 2)
+        self.assertIn("usage:", err)
 
     def test_does_not_touch_live_data(self):
         live = os.path.join(HERE, "..", "data", "index.json")
