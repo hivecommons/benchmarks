@@ -76,7 +76,7 @@ Two kinds of work: *agent-authored PRs* (default) and *agent reviews*. Filters: 
 harness, runtime, ACMM level, month. Only the five canonical task kinds are ranked
 ([METHODOLOGY.md](METHODOLOGY.md) §1); records of other kinds are stored and counted — the stats
 row says how many are stored but not ranked — but never reach a leaderboard. A "Contributing hives"
-table lists every hive hash with its record counts.
+table lists every hive hash with its record counts and signing-key status.
 
 Full rules: [METHODOLOGY.md](METHODOLOGY.md).
 

@@ -143,6 +143,9 @@ Cross-model differences are observational, not experimental.
   hive's Ed25519 public key is committed to the [`keys/`](keys/) registry (added by its owner,
   see keys/README.md), `scripts/backfill-from-cluster.sh` passes it to the converter and a
   bundle that is not signed under it is dropped too, so those records are signature-verified
-  end to end. Hives whose key is not registered yet publish hash-checked only; each run's
-  summary says which hives those are (`key=missing`), and `--require-keys` withholds their
-  records instead of publishing them unverified.
+  end to end. That signature check runs only in that backfill script; records the hub commits
+  hourly are authenticated by the spoke's heartbeat bearer and rely on the spoke's own seal
+  and signature checks rather than `keys/` (see keys/README.md). Hives whose key is not
+  registered yet publish hash-checked only; each run's summary says which hives those are
+  (`key=missing`), and `--require-keys` withholds their records instead of publishing them
+  unverified.
